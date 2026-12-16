@@ -6,9 +6,37 @@
   "actionTitle": { "message": "LeetHub-Neo 열기" },
   "tagline": { "message": "LeetCode 풀이 코드를 GitHub에 동기화합니다" },
   "taglineAutomatic": { "message": "LeetCode 풀이 코드를 GitHub에 자동으로 동기화합니다" },
-  "authenticatePrompt": { "message": "사용을 위해 GitHub 인증이 필요합니다." },
+  "authenticatePrompt": { "message": "저장소를 연결하려면 GitHub에 로그인해 주세요." },
   "authenticate": { "message": "GitHub 인증" },
-  "setupRepositoryPrompt": { "message": "사용을 위해 GitHub 저장소를 연결하세요." },
+  "authWorking": { "message": "GitHub에 연결하고 있습니다…" },
+  "authRedirectMismatch": { "message": "GitHub OAuth 앱에 등록된 주소가 맞지 않습니다. 앱 관리자에게 콜백 주소 등록을 요청한 후 다시 시도해 주세요. (https://github.com/legojeon/LeetHub-Neo)" },
+  "authCallbackInvalid": { "message": "GitHub에서 올바른 인증 코드를 받지 못했습니다. Feed로 자동 이동하는 설정이 있는지 확인한 후 다시 시도해 주세요." },
+  "authDenied": { "message": "GitHub 인증을 취소했습니다. 연결하려면 다시 시도해 주세요." },
+  "authExpired": { "message": "인증 시간이 지났거나 이미 사용한 코드입니다. 다시 시도해 새 코드를 받으세요." },
+  "authTokenFailed": { "message": "GitHub에서 액세스 토큰을 발급받지 못했습니다. 다시 시도하거나 OAuth 앱 설정을 확인하세요." },
+  "authProfileFailed": { "message": "GitHub 계정을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요." },
+  "authRequestFailed": { "message": "GitHub 인증에 실패했습니다. 인터넷 연결과 확장 프로그램의 GitHub 접근 권한을 확인한 후 다시 시도해 주세요." },
+  "repositorySetupTitle": {"message": "GitHub 저장소 연결"},
+  "repositoryConnect": {"message": "저장소 연결"},
+  "repositoryCreateAndConnect": {"message": "비공개 저장소 만들기 및 연결"},
+  "repositoryStar": {"message": "GitHub에서 LeetHub-Neo에 별표 남기기"},
+  "repositorySignInLeetCode": {"message": "풀이를 동기화하려면 먼저 LeetCode에 로그인해 주세요."},
+  "repositoryAccountCanceled": {"message": "동기화를 취소했습니다. 기존 LeetCode 계정 연결은 그대로 유지됩니다."},
+  "repositoryAccountConfirm": {"message": "이 저장소에 연결된 LeetCode 계정은 “$OLD$”입니다. 현재 로그인한 “$NEW$” 계정으로 변경하고 풀이를 동기화할까요?", "placeholders": {"old": {"content": "$1"}, "new": {"content": "$2"}}},
+  "repositoryRetry": { "message": "다시 확인" },
+  "repositoryUnavailable": { "message": "저장소를 찾을 수 없거나 접근 권한이 없습니다. 다시 확인하거나 다른 저장소를 연결해 주세요." },
+  "repositoryReplaced": { "message": "같은 이름의 다른 저장소가 있습니다. 이 저장소에 동기화하려면 목록에서 다시 선택해 주세요." },
+  "repositoryMoved": { "message": "저장소 주소가 바뀌었습니다. 동기화할 저장소를 다시 선택해 주세요." },
+  "repositoryAuthRequired": { "message": "계속하려면 GitHub에 다시 로그인해 주세요. 기존 저장소 설정은 그대로 유지됩니다." },
+  "repositoryForbidden": { "message": "저장소에 파일을 올릴 수 없습니다. 쓰기 권한이 있는지, 저장소가 보관 처리되었는지 확인해 주세요." },
+  "repositoryRateLimited": { "message": "GitHub에서 일시적으로 요청을 제한하고 있습니다. 잠시 후 다시 시도해 주세요." },
+  "repositoryCheckFailed": { "message": "저장소를 확인하지 못했습니다. 인터넷 연결을 확인한 후 다시 시도해 주세요." },
+  "repositoryChanged": { "message": "저장소 연결 정보가 변경되었습니다. 현재 연결된 저장소를 확인한 후 다시 시도해 주세요." },
+  "repositoryNameRejected": { "message": "저장소를 만들지 못했습니다. 이름을 확인하거나 기존 저장소를 선택해 주세요." },
+  "repositorySelectRequired": { "message": "연결할 저장소를 선택해 주세요." },
+  "repositoryBusy": { "message": "이미 동기화가 진행 중입니다. 완료된 후 다시 시도해 주세요." },
+  "repositoryPause": { "message": "동기화가 일시 중지되었습니다. LeetHub-Neo에서 저장소 연결을 확인해 주세요." },
+  "setupRepositoryPrompt": { "message": "동기화를 시작하려면 GitHub 저장소를 연결해 주세요." },
   "setupRepository": { "message": "저장소 연결" },
   "retry": { "message": "다시 시도" },
   "problemTab": { "message": "Problem" },
@@ -30,7 +58,7 @@
   "requestFeature": { "message": "기능 요청" },
   "settings": { "message": "설정" },
   "syncPrevious": { "message": "이전 풀이 동기화" },
-  "syncPreviousDescription": { "message": "기존 Accepted 제출을 GitHub에 동기화합니다." },
+  "syncPreviousDescription": { "message": "이전에 통과한 풀이을 GitHub에 동기화합니다." },
   "sync": { "message": "동기화" },
   "migrateRepositoryStructure": { "message": "저장소 구조 마이그레이션" },
   "migrateDescription": { "message": "기존 동기화 파일을 현재 폴더 설정에 맞게 이동합니다." },
@@ -91,7 +119,7 @@
   "linkExistingRepository": { "message": "기존 저장소 연결하기" },
   "selectRepository": { "message": "저장소 선택" },
   "syncFolderInsideRepository": { "message": "저장소 내 동기화 폴더" },
-  "syncAfterLinkingGitHub": { "message": "GitHub 연결 후 기존 Accepted 제출 동기화" },
+  "syncAfterLinkingGitHub": { "message": "저장소 연결 후 이전 풀이도 동기화" },
   "getStarted": { "message": "시작하기" },
   "syncProblemCounts": { "message": "문제 통계 동기화" },
   "wantMoreFeatures": { "message": "필요한 기능이 있나요?" },
@@ -133,7 +161,7 @@
   "leethubProfileSummary": { "message": "LeetHub 프로필 요약" },
   "recentSolveActivity": { "message": "최근 풀이 활동" },
   "leethubLinksAndSettings": { "message": "LeetHub 링크 및 설정" },
-  "syncAcceptedSubmissions": { "message": "Accepted 제출 동기화" },
+  "syncAcceptedSubmissions": { "message": "통과한 풀이 동기화" },
   "openLeetHubSettings": { "message": "LeetHub 설정 열기" },
   "backToLeetHubPanel": { "message": "LeetHub 패널로 돌아가기" },
   "toggleThemeSettings": { "message": "테마 설정 펼치기 또는 접기" },
@@ -146,24 +174,24 @@
   "toggleTopicTemplateSettings": { "message": "템플릿 설정 펼치기 또는 접기" },
   "toggleTranslationLanguageSettings": { "message": "번역 언어 설정 펼치기 또는 접기" },
   "repositoryName": { "message": "저장소 이름" },
-  "syncPending": { "message": "동기화가 대기 중입니다. LeetCode에 로그인한 탭을 열어 계속하세요." },
-  "syncingAccepted": { "message": "Accepted 제출을 동기화하는 중…" },
+  "syncPending": { "message": "LeetCode에 로그인한 탭을 열면 동기화가 시작됩니다." },
+  "syncingAccepted": { "message": "통과한 풀이를 동기화하고 있습니다…" },
   "syncFailed": { "message": "동기화에 실패했습니다." },
   "syncFailedWithError": {
     "message": "동기화에 실패했습니다. $ERROR$",
     "placeholders": { "error": { "content": "$1" } }
   },
-  "pleaseRetry": { "message": "다시 시도하세요." },
+  "pleaseRetry": { "message": "다시 시도해 주세요." },
   "initialSyncUnavailable": { "message": "초기 동기화 상태를 확인할 수 없습니다." },
   "fullSyncComplete": {
-    "message": "전체 동기화가 완료되었습니다. 해결한 문제: $COUNT$개.",
+    "message": "전체 동기화가 완료되었습니다. 총 $COUNT$문제를 확인했습니다.",
     "placeholders": { "count": { "content": "$1" } }
   },
   "openSignedInLeetCode": {
     "message": "LeetCode에 로그인한 탭을 여세요. 페이지 로딩이 끝나면 동기화를 계속합니다."
   },
   "connectLeetCodeRefresh": {
-    "message": "LeetCode 페이지에 연결하지 못했습니다. 페이지를 새로고침한 후 다시 시도하세요."
+    "message": "LeetCode 페이지에 연결하지 못했습니다. 페이지를 새로고침한 후 다시 시도해 주세요."
   },
   "migrationFailed": { "message": "마이그레이션에 실패했습니다." },
   "migrationComplete": {
@@ -185,10 +213,10 @@
     "message": "https://leetcode.com/ 페이지를 열고 마이그레이션이 끝날 때까지 해당 탭을 활성 상태로 유지하세요…"
   },
   "openLeetCodeSignedIn": {
-    "message": "https://leetcode.com/ 또는 https://leetcode.cn/을 열고 로그인한 후 다시 시도하세요."
+    "message": "https://leetcode.com/ 또는 https://leetcode.cn/을 열고 로그인한 후 다시 시도해 주세요."
   },
   "preparingLeetHubTab": { "message": "이 LeetCode 탭에서 LeetHub-Neo를 준비하는 중…" },
-  "refreshLeetCodeTryAgain": { "message": "LeetCode 페이지를 새로고침한 후 다시 시도하세요." },
+  "refreshLeetCodeTryAgain": { "message": "LeetCode 페이지를 새로고침한 후 다시 시도해 주세요." },
   "connectGitHubEditNotes": { "message": "Notes를 편집하려면 GitHub를 연결하세요." },
   "connectGitHubEditTemplates": { "message": "Templates를 편집하려면 GitHub를 연결하세요." },
   "relatedProblems": { "message": "관련 문제" },
@@ -285,23 +313,23 @@
   "templateSettingsReset": { "message": "템플릿 설정을 초기화했습니다." },
   "translationLanguageSaved": { "message": "번역 언어를 저장했습니다." },
   "translationLanguageReset": { "message": "번역 언어를 초기화했습니다." },
-  "initialSyncQueued": { "message": "초기 제출 동기화를 요청했습니다…" },
+  "initialSyncQueued": { "message": "이전 풀이를 동기화할 준비를 하고 있습니다…" },
   "initialSyncPendingOpen": {
-    "message": "초기 동기화가 대기 중입니다. LeetCode를 열어 계속하세요."
+    "message": "이전 풀이를 동기화하려면 LeetCode를 열어 주세요."
   },
   "initialSyncComplete": {
     "message": "초기 동기화를 완료했습니다. 해결한 문제 $COUNT$개를 확인했습니다.",
     "placeholders": { "count": { "content": "$1" } }
   },
   "initialSyncPendingLater": {
-    "message": "초기 동기화가 대기 중입니다. LeetCode를 열면 시작합니다."
+    "message": "LeetCode를 열면 이전 풀이를 자동으로 동기화합니다."
   },
   "initialSyncFailed": {
-    "message": "초기 동기화에 실패했습니다: $ERROR$",
+    "message": "이전 풀이를 동기화하지 못했습니다. $ERROR$",
     "placeholders": { "error": { "content": "$1" } }
   },
-  "retryLater": { "message": "잠시 후 다시 시도하세요." },
-  "loadRepositoriesFailed": { "message": "저장소 목록을 불러오지 못했습니다. 다시 시도하세요." },
+  "retryLater": { "message": "잠시 후 다시 시도해 주세요." },
+  "loadRepositoriesFailed": { "message": "저장소 목록을 불러오지 못했습니다. 다시 시도해 주세요." },
   "noOptionSelected": { "message": "새 저장소를 만들지 기존 저장소를 연결할지 선택하세요." },
   "noRepositoryName": { "message": "저장소 이름을 입력하세요." },
   "attemptingRepositorySetup": { "message": "저장소를 설정하는 중입니다… 잠시 기다려 주세요." },
@@ -316,7 +344,7 @@
   },
   "noRepositoryLinked": { "message": "문제 통계를 동기화하려면 저장소를 연결하세요." },
   "noTokenFound": { "message": "LeetHub-Neo가 GitHub 계정에 접근할 수 있도록 허용하세요." },
-  "fetchRepositoryFailed": { "message": "저장소 데이터를 불러오지 못했습니다. 다시 시도하세요." },
+  "fetchRepositoryFailed": { "message": "저장소 데이터를 불러오지 못했습니다. 다시 시도해 주세요." },
   "templatesHiddenInSettings": { "message": "설정에서 Templates 표시를 꺼 두었습니다." },
   "templateLanguage": { "message": "템플릿 언어" },
   "activitySolvedCount": {
@@ -329,7 +357,7 @@
   "sketchName": { "message": "스케치 이름" },
   "refreshingLeetCodePage": { "message": "LeetCode 페이지를 새로고침하는 중…" },
   "refreshLeetCodeFailed": {
-    "message": "LeetCode 페이지를 새로고침하지 못했습니다. 다시 시도하세요."
+    "message": "LeetCode 페이지를 새로고침하지 못했습니다. 다시 시도해 주세요."
   },
   "refreshLeetCodePage": { "message": "LeetCode 페이지 새로고침" },
   "createEditableTemplateFailed": { "message": "편집 가능한 템플릿 파일을 만들지 못했습니다." },
@@ -378,11 +406,11 @@
     "message": "$ERROR$ 위의 새로고침 아이콘을 누르세요.",
     "placeholders": { "error": { "content": "$1" } }
   },
-  "repositoryCreated": { "message": "저장소를 생성하고 연결했습니다:" },
-  "repositoryLinked": { "message": "저장소를 연결했습니다:" },
-  "startSolving": { "message": "문제를 풀어보세요:" },
+  "repositoryCreated": { "message": "새 저장소를 만들고 연결했습니다." },
+  "repositoryLinked": { "message": "저장소를 연결했습니다." },
+  "startSolving": { "message": "문제 풀기" },
   "createRepositoryUnmodified": {
-    "message": "$NAME$ 저장소를 만들지 못했습니다. GitHub가 요청을 처리하지 않았습니다. 잠시 후 다시 시도하세요.",
+    "message": "$NAME$ 저장소를 만들지 못했습니다. GitHub가 요청을 처리하지 않았습니다. 잠시 후 다시 시도해 주세요.",
     "placeholders": { "name": { "content": "$1" } }
   },
   "createRepositoryBadRequest": {
@@ -410,7 +438,7 @@
     "placeholders": { "name": { "content": "$1" } }
   },
   "linkRepositoryNotFound": {
-    "message": "$NAME$ 저장소를 찾지 못했습니다. 올바른 저장소를 선택하고 다시 시도하세요.",
+    "message": "$NAME$ 저장소를 찾지 못했습니다. 올바른 저장소를 선택하고 다시 시도해 주세요.",
     "placeholders": { "name": { "content": "$1" } }
   }
 }

@@ -1,13 +1,10 @@
-const displayWelcomePage = () => {
-  const url = chrome.runtime.getURL('src/html/welcome.html');
-  chrome.tabs.create({ url: url, active: true });
-};
-
-const closeTab = () => {
-  chrome.tabs.query({ active: true, lastFocusedWindow: true }, tabs => {
-    chrome.tabs.remove(tabs[0].id);
-  });
-};
+import {
+  checkConnection,
+  readConnection,
+  sameConnection,
+  saveIfCurrent,
+} from './repository-connection.js';
+import { authKey, handleAuthNavigation } from './oauth2.js';
 
 const isLeetCodeTab = tab => {
   try {
@@ -30,7 +27,44 @@ const LEETHUB_CONTENT_SCRIPT_FILES = [
   'src/js/leetcode.js',
 ];
 const INITIAL_SYNC_STATUS_STORAGE_KEY = 'initialSyncStatus';
-let initialSyncPromise = null;
+let currentCheck;
+let currentSync;
+const welcomeUrl = chrome.runtime.getURL('src/html/welcome.html');
+
+function openRepositorySetup() {
+  return navigator.locks.request('leethub-welcome', async () => {
+    const tab = (await chrome.tabs.query({})).find(
+      item => item.url === welcomeUrl || item.pendingUrl === welcomeUrl,
+    );
+    if (tab) {
+      await chrome.tabs.update(tab.id, { active: true });
+      await chrome.windows.update(tab.windowId, { focused: true });
+    } else {
+      await chrome.tabs.create({ url: welcomeUrl });
+    }
+    return { ok: true };
+  });
+}
+
+async function verifyRepository({ showSetup = false } = {}) {
+  const connection = await readConnection();
+  if (!currentCheck || !sameConnection(currentCheck.connection, connection)) {
+    const check = { connection };
+    check.promise = checkConnection(connection).finally(() => {
+      if (currentCheck === check) currentCheck = null;
+    });
+    currentCheck = check;
+  }
+  const result = await currentCheck.promise;
+  if (
+    showSetup &&
+    connection.repositoryIssue !== result.issue &&
+    ['repositoryUnavailable', 'repositoryReplaced', 'repositoryMoved'].includes(result.issue)
+  ) {
+    await openRepositorySetup();
+  }
+  return result;
+}
 
 const sendMessageToTab = (tabId, message) => {
   return new Promise(resolve => {
@@ -74,7 +108,7 @@ const ensureLeetHubSyncScript = async tabId => {
   return Boolean(readyResponse?.ok);
 };
 
-const syncPreviousOnFirstAvailableLeetCodeTab = async () => {
+const syncPreviousOnFirstAvailableLeetCodeTab = async revision => {
   const [activeTabs, tabs] = await Promise.all([
     chrome.tabs.query({ active: true, lastFocusedWindow: true }),
     chrome.tabs.query({}),
@@ -91,6 +125,7 @@ const syncPreviousOnFirstAvailableLeetCodeTab = async () => {
 
     const syncResponse = await sendMessageToTab(tab.id, {
       action: 'syncPreviousAcceptedSubmissions',
+      revision,
     });
 
     if (syncResponse?.ok) {
@@ -101,68 +136,79 @@ const syncPreviousOnFirstAvailableLeetCodeTab = async () => {
       ok: false,
       synced: false,
       tabId: tab.id,
-      error: syncResponse?.error || 'Sync failed.',
+      error: syncResponse?.error || chrome.i18n.getMessage('syncFailed'),
     };
   }
 
   return { ok: true, synced: false, reason: 'NO_LEETCODE_TAB' };
 };
 
-const setInitialSyncStatus = async (status, details = {}) => {
+const setInitialSyncStatus = async (connection, status, details = {}) => {
   const nextStatus = {
     status,
     updatedAt: Date.now(),
     ...details,
   };
-  await chrome.storage.local.set({ [INITIAL_SYNC_STATUS_STORAGE_KEY]: nextStatus });
-  return nextStatus;
+  return saveIfCurrent(connection, { [INITIAL_SYNC_STATUS_STORAGE_KEY]: nextStatus });
 };
 
-const runInitialSync = () => {
-  if (initialSyncPromise) {
-    return initialSyncPromise;
+const stopped = issue => ({ ok: false, synced: false, error: chrome.i18n.getMessage(issue) });
+
+async function runInitialSync(revision) {
+  const connection = await readConnection();
+  if (revision !== undefined && revision !== (connection.repositoryRevision ?? null)) {
+    return stopped('repositoryChanged');
   }
+  if (currentSync && sameConnection(currentSync.connection, connection)) return currentSync.promise;
+  const task = { connection, promise: syncConnection(connection) };
+  currentSync = task;
+  try {
+    return await task.promise;
+  } finally {
+    if (currentSync === task) currentSync = null;
+  }
+}
 
-  initialSyncPromise = (async () => {
-    await setInitialSyncStatus('running');
-    const result = await syncPreviousOnFirstAvailableLeetCodeTab();
-
+async function syncConnection(connection) {
+  try {
+    const check = await verifyRepository({ showSetup: true });
+    if (!check.ok) return stopped(check.issue);
+    if (!(await setInitialSyncStatus(connection, 'running'))) return stopped('repositoryChanged');
+    const result = await syncPreviousOnFirstAvailableLeetCodeTab(check.revision);
+    const current = await readConnection();
+    if (!sameConnection(connection, current)) return stopped('repositoryChanged');
+    if (current.repositoryIssue) return stopped(current.repositoryIssue);
     if (result.synced) {
-      const counts = result.result?.counts ?? {};
-      await setInitialSyncStatus('completed', {
-        solved: counts.solved ?? result.result?.totalProblems ?? 0,
+      await setInitialSyncStatus(connection, 'completed', {
+        solved: result.result?.counts?.solved ?? result.result?.totalProblems ?? 0,
         uploaded: result.result?.uploaded ?? 0,
         skipped: result.result?.skipped ?? 0,
       });
     } else if (result.reason === 'NO_LEETCODE_TAB') {
-      await setInitialSyncStatus('pending', { reason: result.reason });
+      await setInitialSyncStatus(connection, 'pending', { reason: result.reason });
     } else {
-      await setInitialSyncStatus('failed', {
-        error: result.error || 'Initial sync failed.',
-      });
+      await setInitialSyncStatus(connection, 'failed', { error: result.error });
     }
-
     return result;
-  })()
-    .catch(async error => {
-      await setInitialSyncStatus('failed', { error: error.message });
-      return { ok: false, synced: false, error: error.message };
-    })
-    .finally(() => {
-      initialSyncPromise = null;
-    });
-
-  return initialSyncPromise;
-};
+  } catch (error) {
+    await setInitialSyncStatus(connection, 'failed', { error: error.message });
+    return { ok: false, synced: false, error: error.message };
+  }
+}
 
 const retryPendingInitialSync = async tab => {
   if (tab && !isLeetCodeTab(tab)) {
     return;
   }
 
-  const values = await chrome.storage.local.get(INITIAL_SYNC_STATUS_STORAGE_KEY);
-  if (['pending', 'running'].includes(values[INITIAL_SYNC_STATUS_STORAGE_KEY]?.status)) {
-    await runInitialSync();
+  const values = await chrome.storage.local.get([
+    INITIAL_SYNC_STATUS_STORAGE_KEY,
+    'repositoryIssue',
+    'repositoryRevision',
+  ]);
+  const status = values[INITIAL_SYNC_STATUS_STORAGE_KEY]?.status;
+  if (!values.repositoryIssue && (status === 'pending' || (!tab && status === 'running'))) {
+    await runInitialSync(values.repositoryRevision ?? null);
   }
 };
 
@@ -172,11 +218,38 @@ const handleMessage = (request, _sender, sendResponse) => {
     return;
   }
 
+  if (request.action === 'saveRepositoryStats') {
+    readConnection()
+      .then(async connection => {
+        if (
+          !isLeetCodeTab(_sender.tab) ||
+          !connection.leethub_token ||
+          connection.repositoryIssue ||
+          connection.leethub_hook !== request.hook ||
+          (connection.repositoryRevision ?? null) !== request.revision
+        )
+          return false;
+        return saveIfCurrent(connection, { stats: request.stats });
+      })
+      .then(ok => sendResponse({ ok }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (request.action === 'checkRepository' || request.action === 'openRepositorySetup') {
+    const result =
+      request.action === 'checkRepository'
+        ? verifyRepository({ showSetup: request.showSetup })
+        : openRepositorySetup();
+    result.then(sendResponse).catch(() => sendResponse({ issue: 'repositoryCheckFailed' }));
+    return true;
+  }
+
   if (
     request.action === 'syncPreviousAfterInitialHook' ||
     request.action === 'runPreviousAcceptedSubmissionsSync'
   ) {
-    runInitialSync()
+    runInitialSync(request.revision)
       .then(sendResponse)
       .catch(error => sendResponse({ ok: false, synced: false, error: error.message }));
     return true;
@@ -185,24 +258,19 @@ const handleMessage = (request, _sender, sendResponse) => {
   if (request.action === 'customCommitMessageUpdated') {
     chrome.storage.local.set({ custom_commit_message: request.message });
   }
-
-  if (request.closeWebPage) {
-    if (request.isSuccess) {
-      chrome.storage.local.set({ leethub_username: request.username });
-      chrome.storage.local.set({ leethub_token: request.token });
-      chrome.storage.local.set({ pipe_leethub: false }, () => {});
-      closeTab();
-      displayWelcomePage();
-    } else {
-      alert('Error while trying to authenticate your profile!');
-      closeTab();
-    }
-  }
 };
 
 chrome.runtime.onMessage.addListener(handleMessage);
 
-chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+chrome.tabs.onRemoved.addListener(tabId => {
+  chrome.storage.session.remove(authKey(tabId));
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  handleAuthNavigation(tabId, changeInfo.url).catch(() => {
+    // The user may have closed the tab during the redirect.
+    console.warn('GitHub authorization tab is unavailable.');
+  });
   if (changeInfo.status === 'complete' && isLeetCodeTab(tab)) {
     retryPendingInitialSync(tab).catch(error => console.error('Initial sync retry failed.', error));
   }
@@ -211,8 +279,6 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
 chrome.runtime.onStartup.addListener(() => {
   retryPendingInitialSync().catch(error => console.error('Initial sync retry failed.', error));
 });
-
-retryPendingInitialSync().catch(error => console.error('Initial sync retry failed.', error));
 
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })

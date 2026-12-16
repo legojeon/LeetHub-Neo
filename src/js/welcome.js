@@ -1,11 +1,10 @@
-const option = () => {
-  return $('#type').val();
-};
-
-const repositoryName = () => {
-  if (option() == 'new') return $('#name').val().trim();
-  else return $('#existing_repo').val().trim();
-};
+import {
+  readConnection,
+  saveIfCurrent,
+  githubRequest,
+  connectRepository,
+  disconnectRepository,
+} from './repository-connection.js';
 
 const templateUtils = globalThis.LeetHubTopicTemplateUtils;
 const templateCatalog = globalThis.LeetHubTopicTemplateCatalog;
@@ -15,7 +14,7 @@ const i18n = globalThis.LeetHubI18n;
 const t = (key, substitutions, fallback = '') =>
   i18n?.getMessage(key, substitutions, fallback) || fallback || key;
 const INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY = 'syncAcceptedSubmissionsAfterHook';
-const INITIAL_SYNC_STATUS_STORAGE_KEY = 'initialSyncStatus';
+
 const LEETHUB_BASE_PATH_STORAGE_KEY =
   repositoryFiles?.LEETHUB_BASE_PATH_STORAGE_KEY ?? 'leethub_base_path';
 
@@ -45,30 +44,6 @@ const selectedTemplateLanguage = () => {
   );
 };
 
-const initializeWelcomeTemplateLanguage = () => {
-  if (!templateUtils || !templateCatalog) {
-    return;
-  }
-
-  chrome.storage.local.get(templateUtils.TEMPLATE_LANGUAGE_STORAGE_KEY, values => {
-    const language = templateUtils.normalizeTemplateLanguage(
-      values[templateUtils.TEMPLATE_LANGUAGE_STORAGE_KEY],
-      templateCatalog,
-    );
-    renderWelcomeTemplateLanguageOptions(language);
-  });
-};
-
-const saveSelectedTemplateLanguage = async () => {
-  if (!templateUtils) {
-    return;
-  }
-
-  await chrome.storage.local.set({
-    [templateUtils.TEMPLATE_LANGUAGE_STORAGE_KEY]: selectedTemplateLanguage(),
-  });
-};
-
 const renderWelcomeTranslationLanguageOptions = selectedLanguage => {
   const select = $('#translation-language');
 
@@ -92,79 +67,16 @@ const selectedTranslationLanguage = () => {
   return translationLanguageUtils?.normalizeTranslationLanguage($('#translation-language').val());
 };
 
-const initializeWelcomeTranslationLanguage = () => {
-  if (!translationLanguageUtils) {
-    return;
-  }
-
-  chrome.storage.local.get(translationLanguageUtils.TRANSLATION_LANGUAGE_STORAGE_KEY, values => {
-    const language = translationLanguageUtils.normalizeTranslationLanguage(
-      values[translationLanguageUtils.TRANSLATION_LANGUAGE_STORAGE_KEY],
-    );
-    renderWelcomeTranslationLanguageOptions(language);
-  });
-};
-
-const saveSelectedTranslationLanguage = async () => {
-  if (!translationLanguageUtils) {
-    return;
-  }
-
-  await chrome.storage.local.set({
-    [translationLanguageUtils.TRANSLATION_LANGUAGE_STORAGE_KEY]: selectedTranslationLanguage(),
-  });
-};
-
 const selectedRepositoryBasePath = () => {
   return repositoryFiles?.normalizeRepositoryBasePath
     ? repositoryFiles.normalizeRepositoryBasePath($('#repository-base-path').val())
     : String($('#repository-base-path').val() ?? '').trim();
 };
 
-const initializeRepositoryBasePath = () => {
-  chrome.storage.local.get(LEETHUB_BASE_PATH_STORAGE_KEY, values => {
-    $('#repository-base-path').val(values[LEETHUB_BASE_PATH_STORAGE_KEY] ?? '');
-  });
-};
-
-const saveSelectedRepositoryBasePath = async () => {
-  await chrome.storage.local.set({
-    [LEETHUB_BASE_PATH_STORAGE_KEY]: selectedRepositoryBasePath(),
-  });
-};
-
-const formatRepositoryTarget = hook => {
-  const basePath = selectedRepositoryBasePath();
-  return basePath ? `${hook}/${basePath}` : hook;
-};
-
-const selectedInitialSyncEnabled = () => {
-  return $('#sync-accepted-submissions-after-hook').is(':checked');
-};
-
-const initializeInitialSyncOption = () => {
-  chrome.storage.local.get({ [INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY]: true }, values => {
-    $('#sync-accepted-submissions-after-hook').prop(
-      'checked',
-      values[INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY],
-    );
-  });
-};
-
-const saveSelectedInitialSyncOption = async () => {
-  await chrome.storage.local.set({
-    [INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY]: selectedInitialSyncEnabled(),
-  });
-};
-
-initializeWelcomeTemplateLanguage();
-initializeWelcomeTranslationLanguage();
-initializeInitialSyncOption();
-initializeRepositoryBasePath();
-
-const syncPreviousAfterInitialHook = () => {
+const syncPreviousAfterInitialHook = revision => {
   appendSuccessLine(t('initialSyncQueued', undefined, 'Initial submission sync queued...'));
-  chrome.runtime.sendMessage({ action: 'syncPreviousAfterInitialHook' }, response => {
+  chrome.runtime.sendMessage({ action: 'syncPreviousAfterInitialHook', revision }, response => {
+    if (connection?.repositoryRevision !== revision || connection?.repositoryIssue) return;
     if (chrome.runtime.lastError) {
       appendSuccessLine(
         t(
@@ -216,681 +128,242 @@ const showRepositoryConnected = ({ created, url, label }) => {
         )} `,
       ),
       $('<a>', { target: 'blank', href: url, text: label }),
-      document.createTextNode(`. ${t('startSolving', undefined, 'Start solving on')} `),
+      $('<br>'),
+      document.createTextNode(`${t('startSolving', undefined, 'Start solving on')} `),
       $('<a>', { href: 'https://leetcode.com', text: 'LeetCode' }),
       document.createTextNode(' / '),
       $('<a>', { href: 'https://leetcode.cn', text: '力扣' }),
-      document.createTextNode('.'),
     )
     .show();
 };
 
-/* Status codes for creating of repo */
+let connection;
+let busy = false;
+let listVersion = 0;
 
-const statusCode = (res, status, name) => {
-  switch (status) {
-    case 304:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'createRepositoryUnmodified',
-          [name],
-          `Could not create ${name}. GitHub did not modify the repository. Try again later.`,
-        ),
-      );
-      $('#error').show();
-      break;
+function setBusy(value) {
+  busy = value;
+  $('#hook_mode input, #hook_mode select, #recovery button').prop('disabled', value);
+  $('#hook_button').prop('disabled', value || !$('#type').val());
+  $('#sync_counts').prop('disabled', value);
+}
 
-    case 400:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'createRepositoryBadRequest',
-          [name],
-          `Could not create ${name}. GitHub rejected the request.`,
-        ),
-      );
-      $('#error').show();
-      break;
+function notice(issue) {
+  $('#error')
+    .text(issue ? t(issue) : '')
+    .prop('hidden', !issue);
+  if (issue) $('#success').prop('hidden', true);
+}
 
-    case 401:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'createRepositoryUnauthorized',
-          [name],
-          `Could not create ${name}. Authorize GitHub again and retry.`,
-        ),
-      );
-      $('#error').show();
-      break;
-
-    case 403:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'createRepositoryForbidden',
-          [name],
-          `Could not create ${name}. GitHub denied access to the repository.`,
-        ),
-      );
-      $('#error').show();
-      break;
-
-    case 422:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'createRepositoryExists',
-          [name],
-          `Could not create ${name}. It may already exist; try linking it instead.`,
-        ),
-      );
-      $('#error').show();
-      break;
-
-    default:
-      /* Change mode type to commit */
-      chrome.storage.local.set({ mode_type: 'commit' }, () => {
-        $('#error').hide();
-        showRepositoryConnected({ created: true, url: res.html_url, label: name });
-        $('#unlink').show();
-        /* Show new layout */
-        document.getElementById('hook_mode').style.display = 'none';
-        document.getElementById('commit_mode').style.display = 'inherit';
-
-        /* Set Repo Hook */
-        chrome.storage.local.set(
-          {
-            leethub_hook: res.full_name,
-            [LEETHUB_BASE_PATH_STORAGE_KEY]: selectedRepositoryBasePath(),
-          },
-          async () => {
-            console.log('Successfully set new repo hook');
-            if (selectedInitialSyncEnabled()) {
-              syncPreviousAfterInitialHook();
-            } else {
-              await chrome.storage.local.remove(INITIAL_SYNC_STATUS_STORAGE_KEY);
-            }
-          },
-        );
-      });
-
-      break;
+function renderCounts(stats = {}) {
+  for (const key of ['solved', 'easy', 'medium', 'hard']) {
+    $(key === 'solved' ? '#p_solved' : '#p_solved_' + key).text(stats[key] ?? 0);
   }
-};
+}
 
-const createRepo = (token, name) => {
-  const AUTHENTICATION_URL = 'https://api.github.com/user/repos';
-  let data = {
-    name,
-    private: true,
-    auto_init: true,
-    description:
-      'Collection of LeetCode questions to ace the coding interview! - Created using [LeetHub-Neo](https://github.com/legojeon/LeetHub-Neo)',
-  };
-  data = JSON.stringify(data);
-
-  const xhr = new XMLHttpRequest();
-  xhr.addEventListener('readystatechange', function () {
-    if (xhr.readyState === 4) {
-      statusCode(JSON.parse(xhr.responseText), xhr.status, name);
-    }
-  });
-
-  xhr.open('POST', AUTHENTICATION_URL, true);
-  xhr.setRequestHeader('Authorization', `token ${token}`);
-  xhr.setRequestHeader('Accept', 'application/vnd.github.v3+json');
-  xhr.send(data);
-};
-
-/* Status codes for linking of repo */
-const linkStatusCode = (status, name) => {
-  let bool = false;
-  switch (status) {
-    case 301:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'linkRepositoryMoved',
-          [name],
-          `Could not connect ${name}. The repository has moved; select it again or create a new one.`,
-        ),
-      );
-      $('#error').show();
-      break;
-
-    case 403:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'linkRepositoryForbidden',
-          [name],
-          `Could not connect ${name}. Check that your GitHub account has write access.`,
-        ),
-      );
-      $('#error').show();
-      break;
-
-    case 404:
-      $('#success').hide();
-      $('#error').text(
-        t(
-          'linkRepositoryNotFound',
-          [name],
-          `Could not find ${name}. Select the correct repository and try again.`,
-        ),
-      );
-      $('#error').show();
-      break;
-
-    default:
-      bool = true;
-      break;
+async function render({ check = false, created = false } = {}) {
+  connection = await readConnection();
+  let issue = connection.repositoryIssue;
+  if (check && connection.leethub_token && connection.leethub_hook) {
+    const result = await chrome.runtime.sendMessage({ action: 'checkRepository' });
+    connection = await readConnection();
+    issue = result.issue;
   }
-  $('#unlink').show();
-  return bool;
-};
-
-/* Handle inputBox by type selection */
-$('#type').change(function () {
-  const selectedType = $(this).val();
-  if (selectedType === 'link') {
-    $('#name').hide();
-    $('#existing_repo').show();
-    loadRepositories();
-  } else {
-    $('#name').show();
-    $('#existing_repo').hide();
+  const auth = !connection.leethub_token;
+  if (auth) issue = 'repositoryAuthRequired';
+  else if (!connection.leethub_hook) issue = null;
+  const hook = connection.leethub_hook;
+  const linked = Boolean(hook && !auth && !issue && connection.mode_type === 'commit');
+  notice(issue);
+  $('#repository-target').text(issue && hook ? hook : '');
+  $('#recovery').prop('hidden', !issue);
+  $('#reauth').prop('hidden', !auth);
+  $('#check-repository').prop('hidden', auth || !hook);
+  const temporary = ['repositoryRateLimited', 'repositoryCheckFailed'].includes(issue);
+  $('#hook_mode').toggle(!auth && !linked && !temporary);
+  $('#commit_mode').toggle(linked);
+  $('#unlink').prop('hidden', !linked);
+  $('#success').prop('hidden', !linked);
+  if (linked) {
+    const path = connection.leethub_base_path;
+    showRepositoryConnected({
+      created,
+      url: 'https://github.com/' + hook,
+      label: path ? hook + '/' + path : hook,
+    });
+    renderCounts((await chrome.storage.local.get('stats')).stats);
   }
-});
+}
 
-/* Load repositories from GitHub */
-function loadRepositories() {
-  chrome.storage.local.get('leethub_token', data => {
-    const token = data.leethub_token;
+async function run(task) {
+  if (busy) return;
+  setBusy(true);
+  try {
+    await task();
+  } catch {
+    notice('repositoryCheckFailed');
+  } finally {
+    setBusy(false);
+  }
+}
 
-    let repos = [];
-    let page = 1;
-    let hasNextPage = true;
-
-    function fetchRepos() {
-      $.ajax({
-        url: 'https://api.github.com/user/repos',
-        type: 'GET',
-        data: {
-          per_page: 100, // Max per_page to reduce the number of requests
-          page: page, // Page number for pagination
-          affiliation: 'owner',
-        },
-        headers: {
-          Authorization: `token ${token}`,
-        },
-        success: function (response, status, xhr) {
-          repos = repos.concat(response);
-
-          // Check for the next page by looking at the 'Link' header
-          const linkHeader = xhr.getResponseHeader('Link');
-          hasNextPage = linkHeader && linkHeader.includes('rel="next"');
-
-          // If there's a next page, fetch the next page
-          if (hasNextPage) {
-            page++;
-            fetchRepos(); // Recursively fetch the next page
-          } else {
-            // All repos have been fetched, populate the dropdown
-            $('#existing_repo')
-              .empty()
-              .append(
-                $('<option>', {
-                  value: '',
-                  text: t('selectRepository', undefined, 'Select a Repository'),
-                }),
-              );
-            repos.forEach(repo => {
-              $('#existing_repo').append(`<option value="${repo.name}">${repo.name}</option>`);
-            });
-          }
-        },
-        error: function (xhr, status, error) {
-          console.error('Failed to load repositories:', error);
-          $('#error')
-            .text(
-              t(
-                'loadRepositoriesFailed',
-                undefined,
-                'Failed to load repositories. Please try again.',
-              ),
-            )
-            .show();
-        },
-      });
-    }
-
-    fetchRepos();
+async function initialize() {
+  const settings = await chrome.storage.local.get([
+    templateUtils.TEMPLATE_LANGUAGE_STORAGE_KEY,
+    translationLanguageUtils.TRANSLATION_LANGUAGE_STORAGE_KEY,
+    INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY,
+    LEETHUB_BASE_PATH_STORAGE_KEY,
+    'repositoryIssue',
+  ]);
+  renderWelcomeTemplateLanguageOptions(
+    templateUtils.normalizeTemplateLanguage(
+      settings[templateUtils.TEMPLATE_LANGUAGE_STORAGE_KEY],
+      templateCatalog,
+    ),
+  );
+  renderWelcomeTranslationLanguageOptions(
+    translationLanguageUtils.normalizeTranslationLanguage(
+      settings[translationLanguageUtils.TRANSLATION_LANGUAGE_STORAGE_KEY],
+    ),
+  );
+  $('#repository-base-path').val(settings[LEETHUB_BASE_PATH_STORAGE_KEY] || '');
+  $('#sync-accepted-submissions-after-hook').prop(
+    'checked',
+    settings[INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY] ?? true,
+  );
+  await render({
+    check: !settings.repositoryIssue || settings.repositoryIssue === 'repositoryAuthRequired',
   });
 }
 
-/*
-    Method for linking hook with an existing repository
-    Steps:
-    1. Check if existing repository exists and the user has write access to it.
-    2. Link Hook to it (chrome Storage).
-*/
-const linkRepo = (token, name) => {
-  const AUTHENTICATION_URL = `https://api.github.com/repos/${name}`;
-
-  const xhr = new XMLHttpRequest();
-  xhr.addEventListener('readystatechange', function () {
-    if (xhr.readyState === 4) {
-      const res = JSON.parse(xhr.responseText);
-      const bool = linkStatusCode(xhr.status, name);
-      console.log('🚀 ~ file: welcome.js:153 ~ bool:', bool);
-      if (xhr.status === 200) {
-        // BUG FIX
-        if (!bool) {
-          // unable to gain access to repo in commit mode. Must switch to hook mode.
-          /* Set mode type to hook */
-          chrome.storage.local.set({ mode_type: 'hook' }, () => {
-            console.log(`Error linking ${name} to LeetHub-Neo`);
-          });
-          /* Set Repo Hook to NONE */
-          chrome.storage.local.set({ leethub_hook: null }, () => {
-            console.log('Defaulted repo hook to NONE');
-          });
-
-          /* Hide accordingly */
-          document.getElementById('hook_mode').style.display = 'inherit';
-          document.getElementById('commit_mode').style.display = 'none';
-        } else {
-          /* Change mode type to commit */
-          /* Save repo url to chrome storage */
-          chrome.storage.local.set({ mode_type: 'commit', repo: res.html_url }, () => {
-            $('#error').hide();
-            showRepositoryConnected({
-              created: false,
-              url: res.html_url,
-              label: formatRepositoryTarget(res.full_name),
-            });
-            $('#unlink').show();
-
-            /* Set Repo Hook */
-            chrome.storage.local
-              .set({
-                leethub_hook: res.full_name,
-                [LEETHUB_BASE_PATH_STORAGE_KEY]: selectedRepositoryBasePath(),
-              })
-              .then(async () => {
-                console.log('Successfully set new repo hook');
-                if (selectedInitialSyncEnabled()) {
-                  syncPreviousAfterInitialHook();
-                } else {
-                  await chrome.storage.local.remove(INITIAL_SYNC_STATUS_STORAGE_KEY);
-                }
-                return chrome.storage.local.get('stats');
-              })
-              .then(psolved => {
-                /* Get problems solved count */
-                const { stats } = psolved;
-                if (stats && stats.solved) {
-                  $('#p_solved').text(stats.solved);
-                  $('#p_solved_easy').text(stats.easy);
-                  $('#p_solved_medium').text(stats.medium);
-                  $('#p_solved_hard').text(stats.hard);
-                }
-              });
-          });
-
-          /* Hide accordingly */
-          document.getElementById('hook_mode').style.display = 'none';
-          document.getElementById('commit_mode').style.display = 'inherit';
-        }
-      }
+async function loadRepositories() {
+  const version = ++listVersion;
+  const expected = connection;
+  const select = $('#existing_repo')
+    .empty()
+    .append($('<option>', { value: '', text: t('selectRepository') }));
+  for (let page = 1; ; page++) {
+    const { data, issue, more } = await githubRequest(
+      expected.leethub_token,
+      'user/repos?per_page=100&affiliation=owner&page=' + page,
+    );
+    if (version !== listVersion || $('#type').val() !== 'link') return;
+    if (issue === 'repositoryAuthRequired') {
+      await saveIfCurrent(expected, { leethub_token: null, repositoryIssue: issue });
+      await render();
+      return;
     }
-  });
-
-  xhr.open('GET', AUTHENTICATION_URL, true);
-  xhr.setRequestHeader('Authorization', `token ${token}`);
-  xhr.setRequestHeader('Accept', 'application/vnd.github.v3+json');
-  xhr.send();
-};
-
-const unlinkRepo = () => {
-  /* Set mode type to hook */
-  chrome.storage.local.set({ mode_type: 'hook' }, () => {
-    console.log(`Unlinking repo`);
-  });
-  /* Set Repo Hook to NONE */
-  chrome.storage.local.set({ leethub_hook: null }, () => {
-    console.log('Setting repo hook to NONE');
-  });
-  chrome.storage.local.set({ [LEETHUB_BASE_PATH_STORAGE_KEY]: '' }, () => {
-    console.log('Cleared repo base path');
-  });
-
-  /* Hide accordingly */
-  document.getElementById('hook_mode').style.display = 'inherit';
-  document.getElementById('commit_mode').style.display = 'none';
-};
-
-/* Check for value of select tag, Get Started disabled by default */
-
-$('#type').on('change', function () {
-  const valueSelected = this.value;
-  if (valueSelected) {
-    $('#hook_button').attr('disabled', false);
-  } else {
-    $('#hook_button').attr('disabled', true);
+    if (issue || !Array.isArray(data)) {
+      $('#type').val('').trigger('change');
+      notice(issue || 'loadRepositoriesFailed');
+      return;
+    }
+    for (const repo of data) {
+      select.append($('<option>', { value: repo.full_name, text: repo.name }));
+    }
+    if (!more) break;
   }
+}
+
+$('#type').on('change', () => {
+  const type = $('#type').val();
+  $('#name').toggle(type === 'new');
+  $('#existing_repo').toggle(type === 'link');
+  $('#hook_button')
+    .prop('disabled', busy || !type)
+    .text(t(type === 'new' ? 'repositoryCreateAndConnect' : 'repositoryConnect'));
+  if (type === 'link') loadRepositories().catch(() => notice('loadRepositoriesFailed'));
 });
 
-$('#hook_button').on('click', () => {
-  /* on click should generate: 1) option 2) repository name */
-  if (!option()) {
-    $('#error').text(
-      t(
-        'noOptionSelected',
-        undefined,
-        'Choose whether to create a new repository or link an existing one.',
+$('#hook_button').on('click', () =>
+  run(async () => {
+    const create = $('#type').val() === 'new';
+    const name = String($(create ? '#name' : '#existing_repo').val() || '').trim();
+    if (!name) return notice(create ? 'noRepositoryName' : 'repositorySelectRequired');
+    const settings = {
+      [templateUtils.TEMPLATE_LANGUAGE_STORAGE_KEY]: selectedTemplateLanguage(),
+      [translationLanguageUtils.TRANSLATION_LANGUAGE_STORAGE_KEY]: selectedTranslationLanguage(),
+      [INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY]: $('#sync-accepted-submissions-after-hook').is(
+        ':checked',
       ),
-    );
-    $('#error').show();
-  } else if (!repositoryName()) {
-    $('#error').text(t('noRepositoryName', undefined, 'Enter a repository name.'));
-    $('#name').focus();
-    $('#error').show();
-  } else {
-    $('#error').hide();
-    $('#success').text(
-      t('attemptingRepositorySetup', undefined, 'Setting up the repository... Please wait.'),
-    );
-    $('#success').show();
+      [LEETHUB_BASE_PATH_STORAGE_KEY]: selectedRepositoryBasePath(),
+    };
+    ++listVersion;
+    notice(null);
+    $('#success').text(t('attemptingRepositorySetup')).prop('hidden', false);
+    const result = await connectRepository(connection, { name, create, settings });
+    if (!result.ok) {
+      if (['repositoryAuthRequired', 'repositoryChanged'].includes(result.issue))
+        return initialize();
+      notice(result.issue);
+      return;
+    }
+    $('#type').val('').trigger('change');
+    $('#name').val('');
+    await render({ created: create });
+    if (settings[INITIAL_SYNC_AFTER_HOOK_STORAGE_KEY])
+      syncPreviousAfterInitialHook(result.revision);
+  }),
+);
 
-    /*
-      Perform processing
-      - step 1: Check if current stage === hook.
-      - step 2: store repo name as repoName in chrome storage.
-      - step 3: if (1), POST request to repoName (iff option = create new repo) ; else display error message.
-      - step 4: if proceed from 3, hide hook_mode and display commit_mode (show stats e.g: files pushed/questions-solved/leaderboard)
-    */
-    chrome.storage.local.get('leethub_token', async data => {
-      const token = data.leethub_token;
-      if (token === null || token === undefined) {
-        /* Not authorized yet. */
-        $('#error').text(
-          t(
-            'authorizationRequired',
-            undefined,
-            'Authorize LeetHub-Neo to access your GitHub account before continuing.',
-          ),
-        );
-        $('#error').show();
-        $('#success').hide();
+$('#check-repository').on('click', () => run(() => render({ check: true })));
+$('#reauth').on('click', () => location.replace(chrome.runtime.getURL('src/html/authorize.html')));
+$('#unlink a').on('click', event => {
+  event.preventDefault();
+  return run(async () => {
+    if (!(await disconnectRepository(connection))) return initialize();
+    $('#type').val('').trigger('change');
+    $('#name, #repository-base-path').val('');
+    await render();
+    $('#success').text(t('repositoryUnlinked')).prop('hidden', false);
+  });
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (changes.stats) renderCounts(changes.stats.newValue);
+  if (changes.repositoryRevision || changes.leethub_token) listVersion++;
+  if (changes.repositoryIssue || changes.repositoryRevision || changes.leethub_token) {
+    run(() => render({ check: Boolean(changes.leethub_token?.newValue) }));
+  }
+});
+run(initialize);
+
+// Only publish counts after the entire tree was read from the same connection.
+$('#sync_counts').on('click', () =>
+  run(async () => {
+    const expected = connection;
+    const check = await chrome.runtime.sendMessage({ action: 'checkRepository' });
+    if (!check.ok) return render();
+    const counts = { solved: 0, easy: 0, medium: 0, hard: 0 };
+    async function scan(path) {
+      const suffix = path ? '/' + path.split('/').map(encodeURIComponent).join('/') : '';
+      const { data, issue } = await githubRequest(
+        expected.leethub_token,
+        'repos/' + expected.leethub_hook + '/contents' + suffix,
+      );
+      if (issue) throw new Error(issue);
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          if (item.type === 'dir' || item.name.toLowerCase() === 'readme.md') await scan(item.path);
+        }
       } else {
-        await saveSelectedTemplateLanguage();
-        await saveSelectedTranslationLanguage();
-        await saveSelectedInitialSyncOption();
-        await saveSelectedRepositoryBasePath();
-
-        if (option() === 'new') {
-          createRepo(token, repositoryName());
-        } else {
-          chrome.storage.local.get('leethub_username', data2 => {
-            const username = data2.leethub_username;
-            if (!username) {
-              /* Improper authorization. */
-              $('#error').text(
-                t(
-                  'authorizationInvalid',
-                  undefined,
-                  'GitHub authorization is incomplete. Authorize LeetHub-Neo again.',
-                ),
-              );
-              $('#error').show();
-              $('#success').hide();
-            } else {
-              linkRepo(token, `${username}/${repositoryName()}`);
-            }
-          });
+        const difficulty = atob(data.content).match(/<h3>\s*(easy|medium|hard)\s*<\/h3>/i);
+        if (difficulty) {
+          counts.solved++;
+          counts[difficulty[1].toLowerCase()]++;
         }
       }
-    });
-  }
-});
-
-$('#unlink a').on('click', () => {
-  unlinkRepo();
-  $('#unlink').hide();
-  $('#success').text(
-    t(
-      'repositoryUnlinked',
-      undefined,
-      'Repository disconnected. Create or link another repository.',
-    ),
-  );
-});
-
-/* Add sync count behavior */
-$('#sync_counts').on('click', async () => {
-  //Check if linked to repo
-  chrome.storage.local.get('leethub_hook', data => {
-    const hook = data.leethub_hook;
-    if (!hook) {
-      $('#error').text(
-        t(
-          'noRepositoryLinked',
-          undefined,
-          'Link a repository before synchronizing problem counts.',
-        ),
-      );
-      $('#error').show();
-      return;
-    } else {
-      $('#error').hide();
     }
-  });
-  //Get stats
-
-  const stats = {};
-  stats.solved = 0;
-  stats.easy = 0;
-  stats.medium = 0;
-  stats.hard = 0;
-  stats.shas = {};
-
-  //Get problems solved count from linked repo
-  const repo = await chrome.storage.local.get('leethub_hook').then(({ leethub_hook }) => {
-    if (leethub_hook == null) {
-      $('#error').text(
-        t(
-          'noRepositoryLinked',
-          undefined,
-          'Link a repository before synchronizing problem counts.',
-        ),
-      );
-      $('#error').show();
-      return;
-    } else {
-      $('#error').hide();
-    }
-    return leethub_hook;
-  });
-
-  //Get token from storage
-  const token = await chrome.storage.local.get('leethub_token').then(({ leethub_token }) => {
-    if (leethub_token == null) {
-      $('#error').text(
-        t('noTokenFound', undefined, 'Authorize LeetHub-Neo to access your GitHub account.'),
-      );
-      $('#error').show();
-      return;
-    } else {
-      $('#error').hide();
-    }
-    return leethub_token;
-  });
-
-  // Fetch repository data using GitHub API
-  const fetchRepoData = async () => {
-    const MEDIUM = 'medium';
-    const HARD = 'hard';
-    const EASY = 'easy';
-    const basePath = selectedRepositoryBasePath();
-    const contentsPath = basePath ? `/${basePath}` : '';
     try {
-      const response = await fetch(`https://api.github.com/repos/${repo}/contents${contentsPath}`, {
-        headers: {
-          Authorization: `token ${token}`,
-          Accept: 'application/vnd.github.v3+json',
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch repository data: ${response.statusText}`);
-      }
-
-      const repoContents = await response.json();
-
-      const extractReadmeContent = async contents => {
-        const promises = contents.map(async item => {
-          try {
-            if (item.name.toLowerCase() === 'readme.md') {
-              const { content } = await fetchFileContent(repo, item.path, token, item.type);
-              const difficulty = content.split('<h3>')[1]?.split('</h3>')[0]?.trim();
-              console.debug(`Difficulty for ${item.path}: ${difficulty}`);
-              if (difficulty) {
-                if (difficulty.toLowerCase() === EASY) {
-                  stats.easy += 1;
-                } else if (difficulty.toLowerCase() === MEDIUM) {
-                  stats.medium += 1;
-                } else if (difficulty.toLowerCase() === HARD) {
-                  stats.hard += 1;
-                }
-                stats.solved += 1;
-              }
-              return { path: item.path, difficulty };
-            } else if (item.type === 'dir') {
-              const { content: subContents } = await fetchFileContent(
-                repo,
-                item.path,
-                token,
-                item.type,
-              );
-              console.debug(`Processing subdirectory: ${item.path}`);
-              // Recursively process subdirectories
-              return extractReadmeContent(subContents);
-            }
-          } catch (error) {
-            console.error(`Error processing ${item.path}: ${error.message}`);
-            return null;
-          }
-        });
-
-        // Wait for all promises to resolve concurrently
-        return Promise.all(promises);
-      };
-
-      await extractReadmeContent(repoContents);
-
-      // Update the stats in local storage
-      chrome.storage.local.set({ stats }, () => {
-        $('#p_solved').text(stats.solved);
-        $('#p_solved_easy').text(stats.easy);
-        $('#p_solved_medium').text(stats.medium);
-        $('#p_solved_hard').text(stats.hard);
-      });
-    } catch (error) {
-      console.error(error.message);
-      $('#error')
-        .text(
-          t(
-            'fetchRepositoryFailed',
-            undefined,
-            'Failed to fetch repository data. Please try again.',
-          ),
-        )
-        .show();
+      await scan(expected.leethub_base_path);
+      const { stats = {} } = await chrome.storage.local.get('stats');
+      if (!(await saveIfCurrent(expected, { stats: { ...stats, ...counts } }))) return initialize();
+      notice(null);
+      renderCounts(counts);
+    } catch {
+      await render({ check: true });
+      if (!connection.repositoryIssue) notice('fetchRepositoryFailed');
     }
-  };
-
-  fetchRepoData();
-});
-
-const fetchFileContent = async (repo, path, token, itemType) => {
-  try {
-    const response = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
-      headers: {
-        Authorization: `token ${token}`,
-        Accept: 'application/vnd.github.v3+json',
-      },
-    });
-
-    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-
-    const data = await response.json();
-    // Content is Base64 encoded
-    return {
-      content: itemType !== 'dir' ? atob(data.content) /* Decode base64*/ : data,
-      sha: data.sha,
-    };
-  } catch (error) {
-    console.error(`Failed to fetch file content: ${error.message}`);
-    throw error;
-  }
-};
-
-/* Detect mode type */
-chrome.storage.local.get('mode_type', data => {
-  const mode = data.mode_type;
-
-  if (mode && mode === 'commit') {
-    /* Check if still access to repo */
-    chrome.storage.local.get('leethub_token', data2 => {
-      const token = data2.leethub_token;
-      if (token === null || token === undefined) {
-        /* Not authorized yet. */
-        $('#error').text(
-          t(
-            'authorizationRequired',
-            undefined,
-            'Authorize LeetHub-Neo to access your GitHub account before continuing.',
-          ),
-        );
-        $('#error').show();
-        $('#success').hide();
-        /* Hide accordingly */
-        document.getElementById('hook_mode').style.display = 'inherit';
-        document.getElementById('commit_mode').style.display = 'none';
-      } else {
-        /* Get access to repo */
-        chrome.storage.local.get('leethub_hook', repoName => {
-          const hook = repoName.leethub_hook;
-          if (!hook) {
-            /* Not authorized yet. */
-            $('#error').text(
-              t(
-                'authorizationInvalid',
-                undefined,
-                'GitHub authorization is incomplete. Authorize LeetHub-Neo again.',
-              ),
-            );
-            $('#error').show();
-            $('#success').hide();
-            /* Hide accordingly */
-            document.getElementById('hook_mode').style.display = 'inherit';
-            document.getElementById('commit_mode').style.display = 'none';
-          } else {
-            /* Username exists, at least in storage. Confirm this */
-            linkRepo(token, hook);
-          }
-        });
-      }
-    });
-
-    document.getElementById('hook_mode').style.display = 'none';
-    document.getElementById('commit_mode').style.display = 'inherit';
-  } else {
-    document.getElementById('hook_mode').style.display = 'inherit';
-    document.getElementById('commit_mode').style.display = 'none';
-  }
-});
+  }),
+);

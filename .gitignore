@@ -13,6 +13,8 @@ DESIGN.md
 docs/superpowers/
 tests/*
 !tests/i18n.test.mjs
+!tests/oauth2.test.mjs
+!tests/repository-connection.test.mjs
 !tests/scratchpad-controller.test.mjs
 .worktrees/
 .vscode/

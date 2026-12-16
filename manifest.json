@@ -4,7 +4,7 @@
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "homepage_url": "https://github.com/legojeon/LeetHub-Neo",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "author": "legojeon",
   "action": {
     "default_icon": "assets/thumbnail.png",
@@ -19,24 +19,27 @@
     "128": "assets/thumbnail.png"
   },
   "background": {
-    "service_worker": "src/js/background.js"
+    "service_worker": "src/js/background.js",
+    "type": "module"
   },
   "permissions": ["activeTab", "scripting", "sidePanel", "tabs", "unlimitedStorage", "storage"],
   "host_permissions": [
     "https://leetcode.com/*",
     "https://leetcode.cn/*",
     "https://assets.leetcode.com/*",
+    "https://github.com/*",
+    "https://api.github.com/*",
     "https://leettranslate.coco.io.kr/*"
   ],
   "content_scripts": [
     {
-      "matches": ["https://leetcode.com/*", "https://leetcode.cn/*", "https://github.com/*"],
+      "matches": ["https://leetcode.com/*", "https://leetcode.cn/*"],
       "js": ["src/js/interceptor.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["https://leetcode.com/*", "https://leetcode.cn/*", "https://github.com/*"],
+      "matches": ["https://leetcode.com/*", "https://leetcode.cn/*"],
       "js": [
         "src/core/config/repository-files.js",
         "src/core/config/leetcode-languages.js",
@@ -46,8 +49,7 @@
         "src/data/topic-template-mappings.js",
         "src/js/topic-index-utils.js",
         "src/js/leetcode-account-utils.js",
-        "src/js/leetcode.js",
-        "src/js/authorize.js"
+        "src/js/leetcode.js"
       ],
       "run_at": "document_idle"
     },

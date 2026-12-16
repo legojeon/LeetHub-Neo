@@ -1,62 +1,117 @@
+:root {
+  color-scheme: dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  background: #101113;
+  color: #f6f7fa;
+  accent-color: #ff933e;
+}
 body {
-  background-color: #000000 !important;
-  padding: 10px;
+  font:
+    0.94rem/1.5 system-ui,
+    sans-serif;
+  margin: 0 auto;
+  max-width: 36rem;
+  padding: 1.5rem 1rem;
   text-align: center;
-  transition: background-color 0.75s ease;
-  font-family: 'Helvetica Neue', 'Lucida Grande', sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
-
-#title {
-  font-family: 'Norwester', 'Helvetica Neue', 'Lucida Grande', sans-serif;
-  font-size: 5em;
-  font-weight: bold;
-  margin-bottom: 0px;
-  margin-top: 10px;
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3rem);
+  letter-spacing: -0.05em;
 }
-
+h2 {
+  font-size: 1.12rem;
+  margin: 0 0 1rem;
+}
 .caption {
-  font-family: 'Norwester', 'Helvetica Neue', 'Lucida Grande', sans-serif;
-  font-size: 1.5em;
-  font-weight: normal !important;
-  margin-top: 3px !important;
-  margin-bottom: 0px;
+  color: #bec3ca;
+  margin: 0.25rem 0 1.5rem;
 }
-
-#error {
-  font-family: 'Norwester', 'Helvetica Neue', 'Lucida Grande', sans-serif;
-  font-weight: normal !important;
-  color: red !important;
-  margin-bottom: 0px;
-}
-
-#success {
-  font-family: 'Norwester', 'Helvetica Neue', 'Lucida Grande', sans-serif;
-  font-size: 1.1em;
-  font-weight: normal !important;
-  color: green !important;
-  margin-bottom: 0px;
-}
-
-#unlink {
-  font-family: 'Norwester', 'Helvetica Neue', 'Lucida Grande', sans-serif;
-  font-size: 1.1em;
-  font-weight: normal !important;
-  color: green !important;
-  margin-bottom: 0px;
-}
-
-p {
-  color: white !important;
-}
-
-.onboarding {
-  font-family: sans-serif;
-  border-top: solid white 1px;
-  font-weight: 500;
-  font-size: medium;
-}
-
 a {
-  color: white !important;
+  color: #a7cffc;
   cursor: pointer;
+  text-underline-offset: 3px;
+}
+#error,
+#success {
+  margin: 1.25rem auto 0.75rem;
+  color: #ffbc90;
+  text-wrap: pretty;
+}
+#success {
+  color: #88e2ad;
+}
+#repository-target {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+#hook_mode,
+#commit_mode {
+  margin-top: 1.5rem;
+  background: #1b1d21;
+  border: 1px solid #35383e;
+  border-radius: 16px;
+  padding: clamp(1rem, 4vw, 1.6rem);
+}
+#hook_mode {
+  text-align: left;
+}
+.field {
+  margin: 0.85rem 0;
+}
+.field:has(#name) {
+  margin: 0;
+}
+input,
+select,
+button {
+  font: inherit;
+}
+input[type='text'],
+select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid #515661;
+  background: #121417;
+  color: inherit;
+}
+label {
+  font-size: 0.9rem;
+  color: #dce0e6;
+}
+label + input,
+label + select {
+  margin-top: 0.3rem;
+}
+button {
+  padding: 0.56rem 1rem;
+  border: 1px solid #ff923e;
+  border-radius: 8px;
+  background: transparent;
+  color: #ffad72;
+  cursor: pointer;
+  font-weight: 600;
+}
+#hook_button {
+  width: 100%;
+  background: #ff923e;
+  color: #151515;
+}
+button:hover:enabled {
+  filter: brightness(1.15);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#sync_counts,
+footer {
+  margin-top: 1.25rem;
+  font-size: 0.9rem;
 }

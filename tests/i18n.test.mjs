@@ -58,9 +58,14 @@ test('manifest enables Chrome extension localization', () => {
 test('literal UI message keys referenced by the localization layer exist', () => {
   const sourceFiles = [
     'src/js/i18n.js',
+    'src/js/authorize.js',
+    'src/js/leetcode.js',
+    'src/js/background.js',
     'src/js/sidepanel.js',
     'src/js/popup.js',
     'src/js/welcome.js',
+    'src/js/repository-panel.js',
+    'src/js/repository-connection.js',
     'src/features/shared/settings/topic-template-settings.js',
     'src/features/shared/settings/translation-language-settings.js',
     'src/features/sidepanel/scratchpad/scratchpad-controller.js',
@@ -81,6 +86,11 @@ test('literal UI message keys referenced by the localization layer exist', () =>
   );
   for (const match of staticMap.matchAll(/:\s*['"]([A-Za-z0-9_]+)['"]/g)) {
     referencedKeys.add(match[1]);
+  }
+
+  for (const file of ['src/html/welcome.html', 'src/html/popup.html', 'src/html/sidepanel.html']) {
+    const html = readFileSync(path.join(projectRoot, file), 'utf8');
+    for (const match of html.matchAll(/data-i18n="(\w+)"/g)) referencedKeys.add(match[1]);
   }
 
   const missingKeys = [...referencedKeys].filter(key => !englishMessages[key]).sort();

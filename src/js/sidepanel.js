@@ -1,3 +1,5 @@
+import { readConnection } from './repository-connection.js';
+import { initializeRepositoryPanel } from './repository-panel.js';
 import {
   buildTranslationCacheKey,
   getLeetCodeProblemSlug,
@@ -28,7 +30,6 @@ import {
 import { createScratchpadController } from '../features/sidepanel/scratchpad/scratchpad-controller.js';
 
 const $ = window.$;
-const oAuth2 = window.oAuth2;
 const topicPanelUtils = globalThis.LeetHubTopicPanelUtils;
 const topicTemplateUtils = globalThis.LeetHubTopicTemplateUtils;
 const topicTemplateCatalog = globalThis.LeetHubTopicTemplateCatalog;
@@ -57,7 +58,6 @@ const LEETHUB_CONTENT_SCRIPT_FILES = [
   'src/js/leetcode.js',
 ];
 
-let action = false;
 let activeProblem = null;
 let activeTranslation = null;
 let activeProblemTab = null;
@@ -220,6 +220,19 @@ function initializeStatsRefresh() {
       return;
     }
 
+    if (changes.repositoryRevision || changes.repositoryIssue || changes.leethub_token) {
+      if (changes.repositoryRevision || changes.leethub_token) syncRequestId++;
+      githubDefaultBranchCache.clear();
+      $('#topic-notes-content, #topic-related-problems, #topic-templates-content').empty();
+      $('#topic-readme-edit-btn').prop('hidden', true);
+      if (topicPanelState.selectedTopicSlug) {
+        if (changes.repositoryIssue?.newValue)
+          setTopicPanelStatus(t(changes.repositoryIssue.newValue));
+        else loadSelectedTopic().catch(error => setTopicPanelStatus(error.message));
+      }
+      $('#sync-previous-status, #migrate-repository-structure-status').empty();
+    }
+
     if (changes.stats?.newValue) {
       updateDisplayedStats(changes.stats.newValue);
     }
@@ -287,13 +300,16 @@ function setPreviousSyncControls(isSyncing) {
   $('#leethub-sync-btn').toggleClass('syncing', isSyncing);
 }
 
+let syncRequestId = 0;
 function requestPreviousSync() {
+  const requestId = ++syncRequestId;
   const syncStatus = $('#sync-previous-status');
   setPreviousSyncControls(true);
   renderInitialSyncStatus({ status: 'running' });
   syncStatus.text(t('syncingAccepted', undefined, 'Syncing accepted LeetCode submissions...'));
 
   chrome.runtime.sendMessage({ action: 'runPreviousAcceptedSubmissionsSync' }, response => {
+    if (requestId !== syncRequestId) return;
     setPreviousSyncControls(false);
 
     if (chrome.runtime.lastError) {
@@ -309,9 +325,6 @@ function requestPreviousSync() {
       syncStatus.text(
         t('fullSyncComplete', [String(solved)], `Full sync complete. Solved problems: ${solved}.`),
       );
-      if (counts) {
-        updateDisplayedStats(counts);
-      }
       return;
     }
 
@@ -390,15 +403,6 @@ function initializeThemeControls() {
 }
 
 function initializeLeetHubControls() {
-  $('#authenticate').on('click', () => {
-    if (action) {
-      oAuth2.begin();
-    }
-  });
-
-  $('#welcome_URL').attr('href', chrome.runtime.getURL('src/html/welcome.html'));
-  $('#hook_URL').attr('href', chrome.runtime.getURL('src/html/welcome.html'));
-
   $('#open-leethub-settings-btn').on('click', () => applyLeetHubSubview($, 'settings'));
   $('#back-leethub-home-btn').on('click', () => applyLeetHubSubview($, 'home'));
   initializeThemeControls();
@@ -578,63 +582,6 @@ function initializeLeetHubControls() {
   $('.commit-variable').on('click', function () {
     const variableName = $(this).attr('id');
     $('#custom-commit-msg').val((index, currentValue) => `${currentValue}{${variableName}} `);
-  });
-}
-
-function initializeLeetHubMode() {
-  chrome.storage.local.get('leethub_token', data => {
-    const token = data.leethub_token;
-    if (token === null || token === undefined) {
-      action = true;
-      $('#auth_mode').show();
-      return;
-    }
-
-    const xhr = new XMLHttpRequest();
-    xhr.addEventListener('readystatechange', function () {
-      if (xhr.readyState !== 4) {
-        return;
-      }
-
-      if (xhr.status === 200) {
-        chrome.storage.local.get('mode_type', data2 => {
-          if (data2 && data2.mode_type === 'commit') {
-            $('#commit_mode').show();
-            chrome.storage.local.get(
-              ['stats', 'leethub_hook', INITIAL_SYNC_STATUS_STORAGE_KEY],
-              async data3 => {
-                updateDisplayedStats(data3.stats);
-                renderInitialSyncStatus(data3[INITIAL_SYNC_STATUS_STORAGE_KEY]);
-                if (data3.leethub_hook) {
-                  const basePath = await getRepositoryBasePath();
-                  const branch = basePath
-                    ? await getGitHubDefaultBranch(token, data3.leethub_hook)
-                    : '';
-                  const href = basePath
-                    ? `https://github.com/${data3.leethub_hook}/tree/${encodeURIComponent(branch)}/${encodeGitHubPath(basePath)}`
-                    : `https://github.com/${data3.leethub_hook}`;
-                  const label = basePath ? `${data3.leethub_hook}/${basePath}` : data3.leethub_hook;
-                  $('#repo_url').html(`<a target="blank" href="${href}">${label}</a>`);
-                }
-              },
-            );
-          } else {
-            $('#hook_mode').show();
-          }
-        });
-        return;
-      }
-
-      if (xhr.status === 401) {
-        chrome.storage.local.set({ leethub_token: null }, () => {
-          action = true;
-          $('#auth_mode').show();
-        });
-      }
-    });
-    xhr.open('GET', 'https://api.github.com/user', true);
-    xhr.setRequestHeader('Authorization', `token ${token}`);
-    xhr.send();
   });
 }
 
@@ -861,6 +808,14 @@ async function putGitHubTextFile(token, hook, { path, content, message, sha, ign
   let response;
 
   for (let attempt = 0; attempt <= GITHUB_CREATE_CONFLICT_RETRY_DELAYS_MS.length; attempt += 1) {
+    const current = await readConnection();
+    if (
+      current.repositoryIssue ||
+      current.leethub_hook !== hook ||
+      current.leethub_token !== token
+    ) {
+      throw new Error(t(current.repositoryIssue || 'repositoryChanged'));
+    }
     response = await fetch(
       `https://api.github.com/repos/${hook}/contents/${encodeGitHubPath(path)}`,
       {
@@ -882,6 +837,13 @@ async function putGitHubTextFile(token, hook, { path, content, message, sha, ign
       return { existingContent: null };
     }
 
+    if ([401, 403, 404, 429].includes(response.status)) {
+      const check = await chrome.runtime.sendMessage({
+        action: 'checkRepository',
+        showSetup: true,
+      });
+      throw new Error(t(check.issue || 'repositoryCheckFailed'));
+    }
     const isCreateConflict = ignoreExisting && (response.status === 409 || response.status === 422);
     const retryDelay = GITHUB_CREATE_CONFLICT_RETRY_DELAYS_MS[attempt];
 
@@ -1101,10 +1063,8 @@ async function openSelectedTopicReadmeInGitHub() {
   }
 
   try {
-    const { leethub_token: token, leethub_hook: hook } = await chrome.storage.local.get([
-      'leethub_token',
-      'leethub_hook',
-    ]);
+    const { leethub_token: token, leethub_hook: hook, repositoryIssue } = await readConnection();
+    if (repositoryIssue) return setTopicPanelStatus(t(repositoryIssue));
 
     if (!token || !hook) {
       setTopicPanelStatus(
@@ -1134,10 +1094,8 @@ async function openTopicTemplateInGitHub(entry) {
   }
 
   try {
-    const { leethub_token: token, leethub_hook: hook } = await chrome.storage.local.get([
-      'leethub_token',
-      'leethub_hook',
-    ]);
+    const { leethub_token: token, leethub_hook: hook, repositoryIssue } = await readConnection();
+    if (repositoryIssue) return setTopicPanelStatus(t(repositoryIssue));
 
     if (!token || !hook) {
       setTopicPanelStatus(
@@ -1445,10 +1403,8 @@ async function createCustomTopicTemplate(templateName) {
     return;
   }
 
-  const { leethub_token: token, leethub_hook: hook } = await chrome.storage.local.get([
-    'leethub_token',
-    'leethub_hook',
-  ]);
+  const { leethub_token: token, leethub_hook: hook, repositoryIssue } = await readConnection();
+  if (repositoryIssue) return setTopicPanelStatus(t(repositoryIssue));
   const settingsValues = await chrome.storage.local.get([
     topicTemplateUtils.TEMPLATE_LANGUAGE_STORAGE_KEY,
     topicTemplateUtils.SHOW_TEMPLATES_STORAGE_KEY,
@@ -1643,10 +1599,8 @@ async function loadSelectedTopic() {
   );
   const basePath = await getRepositoryBasePath();
   const paths = topicPanelUtils.createTopicGithubPaths(getTopicRepositorySlug(topic), basePath);
-  const { leethub_token: token, leethub_hook: hook } = await chrome.storage.local.get([
-    'leethub_token',
-    'leethub_hook',
-  ]);
+  const { leethub_token: token, leethub_hook: hook, repositoryIssue } = await readConnection();
+  if (repositoryIssue) return setTopicPanelStatus(t(repositoryIssue));
 
   if (!token || !hook) {
     setTopicPanelStatus(
@@ -1667,6 +1621,13 @@ async function loadSelectedTopic() {
         topicTemplateUtils.SHOW_TEMPLATES_STORAGE_KEY,
       ]),
     ]);
+    if ([readmeContent, problemsContent, templatesContent].includes(null)) {
+      const check = await chrome.runtime.sendMessage({
+        action: 'checkRepository',
+        showSetup: true,
+      });
+      if (!check.ok) throw new Error(t(check.issue));
+    }
     const ensuredTopic = await ensureGitHubTopicFiles(token, hook, topic, {
       paths,
       readme: readmeContent,
@@ -1760,6 +1721,9 @@ async function loadSelectedTopic() {
       }
     }
 
+    const current = await readConnection();
+    if (current.leethub_hook !== hook || current.leethub_token !== token || current.repositoryIssue)
+      return;
     $('#topic-notes-content').html(topicPanelUtils.renderMarkdownToHtml(notesMarkdown));
     $('#topic-readme-edit-btn').prop('hidden', false);
     renderRelatedProblems(problems, solutionContents);
@@ -2177,6 +2141,12 @@ function initializeTranslationPanel() {
 }
 
 initializeLeetHubControls();
-initializeLeetHubMode();
+initializeRepositoryPanel(
+  ({ stats, initialSyncStatus }) => {
+    updateDisplayedStats(stats);
+    renderInitialSyncStatus(initialSyncStatus);
+  },
+  () => applyLeetHubSubview($, 'home'),
+);
 initializeTranslationPanel();
 initializeStatsRefresh();

@@ -198,7 +198,85 @@ let difficulty = '';
 let last_language = '';
 
 /* state of upload for progress */
-let uploadState = { uploading: false };
+// Pin an upload to the connection that started it. A repository switch, sign-out
+// or failed access check must stop it before it can use another destination.
+const uploadState = { uploading: false, connection: null };
+const repositoryKeys = [
+  'leethub_token',
+  'leethub_hook',
+  'mode_type',
+  'repositoryRevision',
+  'repositoryIssue',
+];
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !repositoryKeys.some(key => changes[key])) return;
+  solutionLookupTreePromise = null;
+});
+
+async function beginRepositoryJob(revision) {
+  const check =
+    revision === undefined
+      ? await chrome.runtime.sendMessage({ action: 'checkRepository', showSetup: true })
+      : { ok: true, revision };
+  if (!check?.ok) throw new Error(chrome.i18n.getMessage(check?.issue || 'repositoryPause'));
+  const current = await chrome.storage.local.get(repositoryKeys);
+  if (
+    (current.repositoryRevision ?? null) !== check.revision ||
+    current.repositoryIssue ||
+    current.mode_type !== 'commit' ||
+    !current.leethub_token ||
+    !current.leethub_hook
+  ) {
+    throw new Error(chrome.i18n.getMessage('repositoryChanged'));
+  }
+  uploadState.connection = current;
+}
+
+async function assertUploadTarget() {
+  const expected = uploadState.connection;
+  const current = await chrome.storage.local.get(repositoryKeys);
+  if (
+    !expected ||
+    current.repositoryIssue ||
+    repositoryKeys.some(key => current[key] !== expected[key])
+  ) {
+    throw new Error(chrome.i18n.getMessage('repositoryChanged'));
+  }
+  return expected;
+}
+
+async function repositoryFetch(url, options) {
+  const target = await assertUploadTarget();
+  const endpoint = 'https://api.github.com/repos/' + target.leethub_hook;
+  if (url !== endpoint && !url.startsWith(endpoint + '/')) {
+    throw new Error(chrome.i18n.getMessage('repositoryChanged'));
+  }
+  const response = await fetch(url, options);
+  // A missing file is normal when creating the first solution. Confirm a failed
+  // write against the repository endpoint before offering to reconnect.
+  if (
+    [401, 403, 429].includes(response.status) ||
+    (response.status === 404 && (url === endpoint || (options.method && options.method !== 'GET')))
+  ) {
+    const check = await chrome.runtime.sendMessage({ action: 'checkRepository', showSetup: true });
+    if (check?.issue) throw new Error(chrome.i18n.getMessage(check.issue));
+    if (response.status === 403) throw new Error(chrome.i18n.getMessage('repositoryForbidden'));
+    if (response.status === 429) throw new Error(chrome.i18n.getMessage('repositoryRateLimited'));
+  }
+  return response;
+}
+
+async function saveRepositoryStats(stats) {
+  const target = await assertUploadTarget();
+  const result = await chrome.runtime.sendMessage({
+    action: 'saveRepositoryStats',
+    stats,
+    revision: target.repositoryRevision ?? null,
+    hook: target.leethub_hook,
+  });
+  if (!result?.ok) throw new Error(chrome.i18n.getMessage('repositoryChanged'));
+}
 
 /* returns today's date in MM-DD-YYYY format */
 function getTodaysDate() {
@@ -382,13 +460,17 @@ async function ensureLeetCodeAccountCanSync({ confirmMismatch = true } = {}) {
   });
 
   if (decision.shouldConfirm) {
-    const shouldContinue = confirmMismatch && window.confirm(decision.confirmMessage);
+    const prompt = chrome.i18n.getMessage('repositoryAccountConfirm', [
+      storedAccount.username,
+      currentAccount.username,
+    ]);
+    const shouldContinue = confirmMismatch && window.confirm(prompt || decision.confirmMessage);
 
     if (!shouldContinue) {
-      throw new Error(decision.errorMessage);
+      throw new Error(chrome.i18n.getMessage('repositoryAccountCanceled') || decision.errorMessage);
     }
   } else if (!decision.canSync) {
-    throw new Error(decision.errorMessage);
+    throw new Error(chrome.i18n.getMessage('repositorySignInLeetCode') || decision.errorMessage);
   }
 
   if (decision.shouldStore) {
@@ -765,7 +847,7 @@ async function uploadLeetCodeV2Submission(leetCode, suffix, { updateSummary = tr
   }
   last_language = leetCode.getLanguage();
 
-  const updateReadMe = await chrome.storage.local.get('stats').then(({ stats }) => {
+  await chrome.storage.local.get('stats').then(({ stats }) => {
     const shaExists =
       stats?.shas?.[problemName]?.[repositoryFiles.PROBLEM_README_FILENAME] !== undefined;
 
@@ -782,9 +864,8 @@ async function uploadLeetCodeV2Submission(leetCode, suffix, { updateSummary = tr
   });
 
   const notes = leetCode.getNotesIfAny();
-  let updateNotes;
   if (notes != undefined && notes.length > 0) {
-    updateNotes = uploadGit(
+    await uploadGit(
       btoa(unescape(encodeURIComponent(notes))),
       problemName,
       repositoryFiles.NOTES_FILENAME,
@@ -793,10 +874,7 @@ async function uploadLeetCodeV2Submission(leetCode, suffix, { updateSummary = tr
       false,
     );
   }
-  const updateMemo = uploadScratchpadMemoIfAny(
-    problemName,
-    getScratchpadProblemSlug(leetCode, problemName),
-  );
+  await uploadScratchpadMemoIfAny(problemName, getScratchpadProblemSlug(leetCode, problemName));
 
   const problemContext = {
     time: `${probStats.time} (${probStats.timePercentile}%)`,
@@ -824,10 +902,9 @@ async function uploadLeetCodeV2Submission(leetCode, suffix, { updateSummary = tr
 
   const existingSolutionRecord = await getExistingSolutionRecord(problemName, fileName);
   const alreadyCompleted = Boolean(existingSolutionRecord);
-  const updateCode = alreadyCompleted
+  const solutionRecord = alreadyCompleted
     ? existingSolutionRecord
-    : leetCode.findAndUploadCode(problemName, fileName, commitMsg, 'upload');
-  const [solutionRecord] = await Promise.all([updateCode, updateReadMe, updateNotes, updateMemo]);
+    : await leetCode.findAndUploadCode(problemName, fileName, commitMsg, 'upload');
   const updatedTopics = await safeUpdateTopicIndexesForProblem({
     leetCode,
     problemName,
@@ -865,7 +942,7 @@ async function updateStatsCountsFromSyncedResults(results) {
     },
   );
 
-  await chrome.storage.local.set({ stats: nextStats });
+  await saveRepositoryStats(nextStats);
 
   return {
     solved: nextStats.solved,
@@ -875,18 +952,18 @@ async function updateStatsCountsFromSyncedResults(results) {
   };
 }
 
-async function syncPreviousAcceptedSubmissions({
-  limit = 50,
-  maxPages = null,
-  onProgress = () => {},
-} = {}) {
+async function syncPreviousAcceptedSubmissions(
+  { limit = 50, maxPages = null, onProgress = () => {} } = {},
+  revision,
+) {
   if (uploadState.uploading) {
-    throw new Error('LeetHub-Neo is already uploading. Please try again later.');
+    throw new Error(chrome.i18n.getMessage('repositoryBusy'));
   }
 
   uploadState.uploading = true;
 
   try {
+    await beginRepositoryJob(revision);
     solutionLookupTreePromise = null;
     onProgress('Checking LeetCode account...');
     const currentAccount = await ensureLeetCodeAccountCanSync();
@@ -901,6 +978,7 @@ async function syncPreviousAcceptedSubmissions({
     let syncedTopics = [];
 
     for (let index = 0; index < latestSubmissions.length; index += 1) {
+      await assertUploadTarget();
       const submission = latestSubmissions[index];
       onProgress(`Syncing ${index + 1}/${latestSubmissions.length}: ${submission.title}`);
 
@@ -925,6 +1003,7 @@ async function syncPreviousAcceptedSubmissions({
     const skipped = results.filter(result => result.status === 'skipped').length;
     const counts = await updateStatsCountsFromSyncedResults(results);
     await safeUpdateRootReadmeSummary(syncedTopics);
+    await assertUploadTarget();
     onProgress(`Done. Found ${counts.solved} solved problems.`);
 
     return {
@@ -936,26 +1015,21 @@ async function syncPreviousAcceptedSubmissions({
       results,
     };
   } finally {
+    uploadState.connection = null;
     uploadState.uploading = false;
   }
 }
 
 async function migrateRepositoryStructure({ onProgress = () => {} } = {}) {
   if (uploadState.uploading) {
-    throw new Error('LeetHub-Neo is already uploading. Please try again later.');
+    throw new Error(chrome.i18n.getMessage('repositoryBusy'));
   }
 
   uploadState.uploading = true;
 
   try {
-    const { leethub_token: token, leethub_hook: hook } = await chrome.storage.local.get([
-      'leethub_token',
-      'leethub_hook',
-    ]);
-
-    if (!token || !hook) {
-      throw new Error('Missing GitHub token or repository hook.');
-    }
+    await beginRepositoryJob();
+    const { leethub_token: token, leethub_hook: hook } = uploadState.connection;
 
     onProgress('Scanning repository...');
     const basePath = await getRepositoryBasePath();
@@ -1004,6 +1078,7 @@ async function migrateRepositoryStructure({ onProgress = () => {} } = {}) {
       status: 'migrated',
     };
   } finally {
+    uploadState.connection = null;
     uploadState.uploading = false;
   }
 }
@@ -1092,7 +1167,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   }
 
   if (request?.action === 'syncPreviousAcceptedSubmissions') {
-    syncPreviousAcceptedSubmissions()
+    syncPreviousAcceptedSubmissions({}, request.revision)
       .then(result => {
         sendResponse({ ok: true, result });
       })
@@ -1117,16 +1192,6 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
 
   return false;
 });
-/* returns the corresponding language from language extension */
-function getLanguageFromExtension(extension) {
-  if (extension === null || extension === undefined) {
-    return null;
-  }
-  const language = Object.keys(languages).find(key => languages[key] === extension);
-  console.log(language);
-  return language || null;
-}
-
 /**
  * Constructs the full GitHub API URL to upload a file to a specific path in the repository.
  *
@@ -1249,7 +1314,7 @@ const upload = (
   };
   let updatedSha;
 
-  return fetch(URL, options)
+  return repositoryFetch(URL, options)
     .then(res => {
       if (res.status === 200 || res.status === 201) {
         return res.json();
@@ -1264,7 +1329,7 @@ const upload = (
       if (isSolutionUpload(filename)) {
         stats.solutionPaths[problem][filename] = actualPath;
       }
-      await chrome.storage.local.set({ stats });
+      await saveRepositoryStats(stats);
       return {
         filename,
         path: actualPath,
@@ -1357,7 +1422,7 @@ async function recordSolvedProblemStats(leetCode, problemName, options = {}) {
     options,
   );
 
-  await chrome.storage.local.set({ stats: nextStats });
+  await saveRepositoryStats(nextStats);
   return nextStats;
 }
 
@@ -1408,12 +1473,12 @@ async function rememberExistingProblemFileRecord(
     nextStats.solutionPaths[problemName][fileRecord.filename] = fileRecord.path;
   }
 
-  await chrome.storage.local.set({ stats: nextStats });
+  await saveRepositoryStats(nextStats);
   return nextStats;
 }
 
 async function requestGitHubJson(token, url, options = {}) {
-  const response = await fetch(url, {
+  const response = await repositoryFetch(url, {
     ...options,
     headers: {
       Authorization: `token ${token}`,
@@ -1572,13 +1637,18 @@ async function updateStatsSolutionPathsForMigration(solutionPathUpdates) {
     };
   }
 
-  await chrome.storage.local.set({ stats: nextStats });
+  await saveRepositoryStats(nextStats);
   return nextStats;
 }
 
 async function getRepositoryTreeForSolutionLookup(token, hook) {
   if (!solutionLookupTreePromise) {
-    solutionLookupTreePromise = getRepositoryState(token, hook).then(state => state.tree);
+    solutionLookupTreePromise = getRepositoryState(token, hook)
+      .then(state => state.tree)
+      .catch(error => {
+        solutionLookupTreePromise = null;
+        throw error;
+      });
   }
 
   return solutionLookupTreePromise;
@@ -1693,6 +1763,18 @@ const update = (
     );
 };
 
+async function uploadPost(...args) {
+  if (uploadState.uploading) throw new Error(chrome.i18n.getMessage('repositoryBusy'));
+  uploadState.uploading = true;
+  try {
+    await beginRepositoryJob();
+    return await uploadGit(...args);
+  } finally {
+    uploadState.connection = null;
+    uploadState.uploading = false;
+  }
+}
+
 function uploadGit(
   code,
   problemName,
@@ -1714,26 +1796,10 @@ function uploadGit(
   let useDifficultyFolder = false;
   let useLanguageFolder = false;
 
-  return chrome.storage.local
-    .get('leethub_token')
-    .then(({ leethub_token }) => {
-      token = leethub_token;
-      if (leethub_token == undefined) {
-        throw new Error('leethub token is undefined');
-      }
-      return chrome.storage.local.get('mode_type');
-    })
-    .then(({ mode_type }) => {
-      if (mode_type !== 'commit') {
-        throw new Error('leethub mode is not commit');
-      }
-      return chrome.storage.local.get('leethub_hook');
-    })
-    .then(({ leethub_hook }) => {
-      hook = leethub_hook;
-      if (!hook) {
-        throw new Error('leethub hook not defined');
-      }
+  return assertUploadTarget()
+    .then(target => {
+      token = target.leethub_token;
+      hook = target.leethub_hook;
       return getRepositoryBasePath();
     })
     .then(basePath => {
@@ -1858,7 +1924,7 @@ async function getUpdatedData(
     },
   };
 
-  return fetch(URL, options)
+  return repositoryFetch(URL, options)
     .then(res => {
       if (res.status === 200 || res.status === 201) {
         return res.json();
@@ -1874,7 +1940,7 @@ async function getUpdatedData(
 }
 
 async function getGitHubContentByPath(token, hook, path) {
-  const response = await fetch(`https://api.github.com/repos/${hook}/contents/${path}`, {
+  const response = await repositoryFetch(`https://api.github.com/repos/${hook}/contents/${path}`, {
     method: 'GET',
     headers: {
       Authorization: `token ${token}`,
@@ -1903,7 +1969,7 @@ async function putGitHubContentByPath(token, hook, path, content, message, sha) 
     payload.sha = sha;
   }
 
-  const response = await fetch(`https://api.github.com/repos/${hook}/contents/${path}`, {
+  const response = await repositoryFetch(`https://api.github.com/repos/${hook}/contents/${path}`, {
     method: 'PUT',
     headers: {
       Authorization: `token ${token}`,
@@ -2369,14 +2435,14 @@ document.addEventListener('click', event => {
         const addition = `[Discussion Post (created on ${currentDate})](${window.location})  \n`;
         const problemName = window.location.pathname.split('/')[2]; // must be true.
 
-        uploadGit(
+        uploadPost(
           addition,
           problemName,
           repositoryFiles.PROBLEM_README_FILENAME,
           `Prepend discussion post: ${problemName}`,
           'update',
           true,
-        );
+        ).catch(error => console.warn(error.message));
       }
     }, 1000);
   }
@@ -3119,166 +3185,51 @@ LeetCodeV2.prototype.addUrlChangeListener = function () {
   });
 };
 
-/* Sync to local storage */
-chrome.storage.local.get('isSync', data => {
+// A new installation may finish OAuth before the first LeetCode visit.
+// Only migrate legacy settings that have no local value.
+async function migrateLegacySettings() {
+  if ((await chrome.storage.local.get('isSync')).isSync) return;
   const keys = [
     'leethub_token',
     'leethub_username',
-    'pipe_leethub',
     'stats',
     'leethub_hook',
     'mode_type',
     'custom_commit_message',
   ];
-  if (!data || !data.isSync) {
-    keys.forEach(key => {
-      chrome.storage.sync.get(key, data => {
-        chrome.storage.local.set({ [key]: data[key] });
-      });
-    });
-    chrome.storage.local.set({ isSync: true }, _ => {
-      console.log('LeetHub-Neo synced to local values');
-    });
-  } else {
-    console.log('LeetHub-Neo local storage already synced!');
-  }
-});
+  const legacy = await chrome.storage.sync.get(keys);
+  const local = await chrome.storage.local.get(keys);
+  const missing = Object.entries(legacy).filter(([key]) => !Object.hasOwn(local, key));
+  await chrome.storage.local.set({ ...Object.fromEntries(missing), isSync: true });
+}
+
+migrateLegacySettings().catch(() => console.warn('LeetHub-Neo settings migration failed.'));
 
 const loader = (leetCode, suffix) => {
+  if (uploadState.uploading) return;
   let iterations = 0;
-  // start upload indicator here
   leetCode.startSpinner();
   const intervalId = setInterval(async () => {
+    const ready = leetCode.getSuccessStateAndUpdate();
+    if (!ready && ++iterations < 10) return;
+    clearInterval(intervalId);
     try {
-      const isSuccessfulSubmission = leetCode.getSuccessStateAndUpdate();
-      if (!isSuccessfulSubmission) {
-        iterations++;
-        if (iterations > 9) {
-          clearInterval(intervalId); // poll for max 10 attempts (10 seconds)
-          leetCode.markUploadFailed();
-        }
+      if (!ready) {
+        leetCode.markUploadFailed();
         return;
       }
-
-      // If successful, stop polling
-      clearInterval(intervalId);
-
+      await beginRepositoryJob();
       await ensureLeetCodeAccountCanSync();
-
-      // For v2, query LeetCode API for submission results
       await leetCode.init();
-
-      const probStats = leetCode.parseStats();
-      if (!probStats) {
-        throw new Error('Could not get submission stats');
-      }
-
-      const probStatement = leetCode.parseQuestion();
-      if (!probStatement) {
-        throw new Error('Could not find problem statement');
-      }
-
-      const problemName = leetCode.getProblemNameSlug();
-      const language = leetCode.getLanguageExtension();
-      if (!language) {
-        throw new Error('Could not find language');
-      }
-      last_language = leetCode.getLanguage();
-
-      /* Upload README */
-      const updateReadMe = await chrome.storage.local.get('stats').then(({ stats }) => {
-        const shaExists =
-          stats?.shas?.[problemName]?.[repositoryFiles.PROBLEM_README_FILENAME] !== undefined;
-
-        if (!shaExists) {
-          return uploadGit(
-            btoa(unescape(encodeURIComponent(probStatement))),
-            problemName,
-            repositoryFiles.PROBLEM_README_FILENAME,
-            `Create readme : ${problemName}`,
-            'upload',
-            false,
-          );
-        }
-      });
-
-      /* Upload Notes if any*/
-      let notes = leetCode.getNotesIfAny();
-      let updateNotes;
-      if (notes != undefined && notes.length > 0) {
-        updateNotes = uploadGit(
-          btoa(unescape(encodeURIComponent(notes))),
-          problemName,
-          repositoryFiles.NOTES_FILENAME,
-          `Attach Notes : ${problemName}`,
-          'upload',
-          false,
-        );
-      }
-      const updateMemo = uploadScratchpadMemoIfAny(
-        problemName,
-        getScratchpadProblemSlug(leetCode, problemName),
-      );
-
-      const problemContext = {
-        time: `${probStats.time} (${probStats.timePercentile}%)`,
-        space: `${probStats.space} (${probStats.spacePercentile}%)`,
-        language: language,
-        problemName: problemName,
-        difficulty: difficulty,
-        date: getTodaysDate(),
-        problemTopic: probStats.problemTopic,
-      };
-      const probStatsCommitMsg = `Time: ${probStats.time} (${probStats.timePercentile}%), Space: ${probStats.space} (${probStats.spacePercentile}%) - LeetHub-Neo`; // default commit
-      const commitMsg = (await getCustomCommitMessage(problemContext)) || probStatsCommitMsg;
-
-      const { useTimestampFilename = false } =
-        await chrome.storage.local.get('useTimestampFilename');
-
-      let fileName;
-      if (useTimestampFilename) {
-        const timestamp = `${getTodaysDate()}-${getTime()}`.replace(/[:\s]/g, '--');
-        fileName = suffix
-          ? `${problemName}${suffix}-${timestamp}${language}`
-          : `${problemName}-${timestamp}${language}`;
-      } else {
-        fileName = suffix ? `${problemName}${suffix}${language}` : `${problemName}${language}`;
-      }
-
-      /* Upload code to Git */
-      const existingSolutionRecord = await getExistingSolutionRecord(problemName, fileName);
-      const alreadyCompleted = Boolean(existingSolutionRecord);
-      const updateCode = alreadyCompleted
-        ? existingSolutionRecord
-        : leetCode.findAndUploadCode(problemName, fileName, commitMsg, 'upload');
-
-      const [solutionRecord] = await Promise.all([
-        updateCode,
-        updateReadMe,
-        updateNotes,
-        updateMemo,
-      ]);
-      const updatedTopics = await safeUpdateTopicIndexesForProblem({
-        leetCode,
-        problemName,
-        language: last_language,
-        extension: language,
-        solutionRecord,
-      });
-
-      uploadState.uploading = false;
+      await uploadLeetCodeV2Submission(leetCode, suffix);
+      await assertUploadTarget();
       leetCode.markUploaded();
-
-      if (!alreadyCompleted) {
-        await recordSolvedProblemStats(leetCode, problemName, { preserveLegacyCounts: true });
-      }
-
-      await safeUpdateRootReadmeSummary(updatedTopics);
-    } catch (err) {
-      uploadState.uploading = false;
+    } catch (error) {
       leetCode.markUploadFailed();
-      clearInterval(intervalId);
-      console.log(err);
+      console.warn(error.message);
+    } finally {
+      uploadState.uploading = false;
+      uploadState.connection = null;
     }
   }, 1000);
 };
@@ -3455,7 +3406,7 @@ async function getLastCommitMessage(problemName) {
           }
         }
       }
-    } catch (apiError) {
+    } catch {
       // Silently handle API errors
     }
     return 'Add solution post - LeetHub-Neo';
@@ -3486,7 +3437,7 @@ LeetCodeV2.prototype.handleSolutionPost = async function (questionSlug, content,
     const solutionContent = `# ${title}\n\n${content}`;
 
     // Upload the solution as Solution.md
-    await uploadGit(
+    await uploadPost(
       btoa(unescape(encodeURIComponent(solutionContent))),
       problemName,
       repositoryFiles.SOLUTION_POST_FILENAME,

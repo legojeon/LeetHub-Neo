@@ -355,10 +355,8 @@
 
               <!-- Authentication mode -->
               <div id="auth_mode" hidden>
-                <p class="onboarding">
-                  <br />
-                  <strong>Leet<span class="leethub-brand-accent">Hub</span>-Neo</strong>
-                  <span data-i18n="authenticatePrompt">requires GitHub authentication.</span>
+                <p class="onboarding" id="auth-message" data-i18n="authenticatePrompt">
+                  Sign in to GitHub to connect a repository.
                 </p>
                 <button id="authenticate" class="ui secondary button">
                   <i class="icon github"></i>
@@ -368,13 +366,10 @@
 
               <!-- Repo Hook mode -->
               <div id="hook_mode" hidden>
-                <p class="onboarding">
-                  <br />
-                  <strong>Leet<span class="leethub-brand-accent">Hub</span>-Neo</strong>
-                  <span data-i18n="setupRepositoryPrompt"
-                    >requires a connected GitHub repository.</span
-                  >
-                </p>
+                <p class="onboarding" id="repository-message" role="status"></p>
+                <button type="button" id="repository-retry" data-i18n="repositoryRetry" hidden>
+                  Check again
+                </button>
                 <a id="hook_URL" href="" target="blank" class="ui secondary button">
                   <i class="icon github"></i>
                   Set up Hook
@@ -828,7 +823,6 @@
       </section>
     </main>
 
-    <script src="../js/oauth2.js"></script>
     <script src="../js/i18n.js"></script>
     <script type="text/javascript" src="../core/config/repository-files.js"></script>
     <script type="text/javascript" src="../core/scratchpad/scratchpad-memo.js"></script>

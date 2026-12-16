@@ -33,15 +33,18 @@ LeetHub-Neo is a fork of
 [LeetHub-3.0](https://github.com/raphaelheinz/LeetHub-3.0), with additional
 features and maintenance for this project.
 
-## What's New in 1.3.1
+## What's New in 1.3.2
 
-- Added English and Korean interface localization across the extension popup,
-  welcome flow, side panel, settings, and dynamic status messages.
-- Kept undo and redo history independently for each Scratchpad sketch tab.
-- Added Ctrl/Cmd undo and redo shortcuts without intercepting native editing
-  shortcuts in text fields.
-- Added localized, platform-appropriate shortcut labels and regression tests for
-  sketch history behavior.
+- **GitHub sign-in** now returns to repository setup in the authorization tab
+  or reuses an open setup tab. A fixed callback avoids redirects to GitHub Feed.
+- **Repository recovery** pauses sync if the connected repository disappears or
+  access changes. You can check again or choose a new destination while keeping
+  your GitHub sign-in.
+- **Safer switching** keeps the previous settings until GitHub confirms the
+  replacement. A new repository or sync folder gets a fresh sync history.
+  Local Scratchpad notes, sketches, and personal preferences stay in place.
+- Repeated clicks share one sync request. Opening the setup page no longer
+  starts another import.
 
 ## Installation
 
@@ -57,31 +60,29 @@ You can also install it manually as an unpacked extension from this repository.
 
 ### Manual Installation
 
-1. Clone this repository or download a ZIP from
-   [Releases](https://github.com/legojeon/LeetHub-Neo/releases).
-2. Open `chrome://extensions`.
-3. Enable **Developer mode**.
-4. Click **Load unpacked**.
-5. Select the root `LeetHub-Neo` folder.
+1. Clone this repository or download `LeetHub-Neo-v1.3.2.zip` from
+   [Releases](https://github.com/legojeon/LeetHub-Neo/releases) and extract it.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select the folder containing `manifest.json`.
 
-No build step is required for a local unpacked install.
+No build step is required. To update an unpacked installation, replace the
+files in the same folder, click **Reload**, and refresh any open LeetCode tabs.
 
 ## How to Use
 
 1. Install LeetHub-Neo and open the extension or side panel.
-2. Authenticate with GitHub.
-3. Link an existing repository or create a new one.
-4. Optionally set a sync folder if you want LeetHub-Neo files inside a specific
-   repository path.
-5. If initial submission sync is enabled while linking GitHub, LeetHub-Neo starts
-   it immediately when a signed-in LeetCode tab is available. Otherwise it stays
-   pending and starts when you next open LeetCode; progress appears in LeetHub.
+2. Click **Authenticate** and authorize LeetHub-Neo on GitHub.
+3. Select an existing repository or enter a name for a new private repository.
+4. Choose a sync folder and language preferences, then confirm the connection.
+5. If you enable initial sync, LeetHub-Neo imports your accepted submissions.
+   If no LeetCode tab is open, the import waits until you open LeetCode.
+   Sign in to LeetCode and follow the progress in the **LeetHub** tab.
 6. Open a LeetCode problem and solve it normally. After an accepted submission,
    wait for LeetHub-Neo to finish syncing before changing the editor or leaving
    the page.
 7. Use **Sync Previous** in LeetHub settings if you want to import accepted
    submissions that were solved before installing or configuring LeetHub-Neo.
-8. Use the side panel tabs while solving:
+8. Use the side panel tabs while solving problems.
    - **Problem**: view the problem statement, optional translation, diagrams,
      and translation review request button.
    - **Scratchpad**: write problem-specific solve notes and add optional sketch
@@ -92,6 +93,20 @@ No build step is required for a local unpacked install.
      templates.
    - **LeetHub**: review progress, sync previous submissions, and change
      repository settings.
+
+### Reconnecting a Repository
+
+If sync pauses, open the **LeetHub** tab and follow the message for your repository.
+
+| What happened | What to do |
+| --- | --- |
+| Repository unavailable | Choose **Check again** after restoring access, or connect another repository. LeetHub-Neo only creates a repository when you ask it to. |
+| Repository moved or recreated under the same name | Select it again to confirm the destination. LeetHub-Neo checks the GitHub repository ID. |
+| Write access denied | Check your write permissions and whether the repository is archived. |
+| GitHub rate limit or network error | Wait or restore your connection, then choose **Check again**. |
+| GitHub sign-in expired | Choose **Authenticate**. Your repository settings are saved. |
+
+After reconnecting, use **Sync Previous** to import any submissions you missed.
 
 ### Sync Folder
 
@@ -321,9 +336,13 @@ Use these values:
 
 - **Application name**: any name you want, such as `LeetHub-Neo Local`
 - **Homepage URL**: `https://github.com/legojeon/LeetHub-Neo`
-- **Authorization callback URL**: `https://github.com/`
+- **Authorization callback URL**: `https://github.com/legojeon/LeetHub-Neo`
 
-Then update the OAuth constants in:
+If an existing app requires an exact match and only allows the GitHub home URL,
+add the callback above. This fixed path avoids losing the authorization code
+when the dashboard redirects to Feed.
+
+For a custom app, update the OAuth constants in the following files.
 
 - `src/js/authorize.js`
 - `src/js/oauth2.js`

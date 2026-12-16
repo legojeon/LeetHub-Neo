@@ -1,7 +1,4 @@
-/* global oAuth2 */
-
-let action = false;
-const repositoryFiles = globalThis.LeetHubRepositoryFiles;
+import { initializeRepositoryPanel } from './repository-panel.js';
 const i18n = globalThis.LeetHubI18n;
 const t = (key, substitutions, fallback = '') =>
   i18n?.getMessage(key, substitutions, fallback) || fallback || key;
@@ -17,21 +14,6 @@ const LEETHUB_CONTENT_SCRIPT_FILES = [
   'src/js/leetcode.js',
 ];
 
-async function getRepositoryBasePath() {
-  const storageKey = repositoryFiles?.LEETHUB_BASE_PATH_STORAGE_KEY ?? 'leethub_base_path';
-  const values = await chrome.storage.local.get(storageKey);
-  return repositoryFiles?.normalizeRepositoryBasePath
-    ? repositoryFiles.normalizeRepositoryBasePath(values[storageKey])
-    : String(values[storageKey] ?? '').trim();
-}
-
-function encodeGitHubPath(path) {
-  return String(path)
-    .split('/')
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-}
-
 function isLeetCodeUrl(url) {
   try {
     const parsedUrl = new URL(url);
@@ -40,16 +22,6 @@ function isLeetCodeUrl(url) {
     return false;
   }
 }
-
-$('#authenticate').on('click', () => {
-  if (action) {
-    oAuth2.begin();
-  }
-});
-
-$('#welcome_URL').attr('href', chrome.runtime.getURL('src/html/welcome.html'));
-
-$('#hook_URL').attr('href', chrome.runtime.getURL('src/html/welcome.html'));
 
 $('#collapsible-commit-message-icon').click(() => {
   $('#collapsible-commit-message-icon').toggleClass('open');
@@ -170,35 +142,6 @@ function updateDisplayedStats(stats) {
   $('#p_solved_hard').text(stats.hard ?? 0);
 }
 
-function sendSyncPreviousMessage(tabId, syncButton, syncStatus) {
-  chrome.tabs.sendMessage(tabId, { action: 'syncPreviousAcceptedSubmissions' }, response => {
-    syncButton.prop('disabled', false);
-
-    if (chrome.runtime.lastError) {
-      syncStatus.text(
-        t(
-          'connectLeetCodeRefresh',
-          undefined,
-          'Could not connect to the LeetCode page. Refresh it, then try again.',
-        ),
-      );
-      return;
-    }
-
-    if (!response?.ok) {
-      syncStatus.text(response?.error || t('syncFailed', undefined, 'Sync failed.'));
-      return;
-    }
-
-    const { counts, totalProblems } = response.result;
-    const solved = counts?.solved ?? totalProblems;
-    syncStatus.text(
-      t('fullSyncComplete', [String(solved)], `Full sync complete. Solved problems: ${solved}.`),
-    );
-    updateDisplayedStats(counts);
-  });
-}
-
 function sendMigrateRepositoryStructureMessage(tabId, migrateButton, migrateStatus) {
   chrome.tabs.sendMessage(tabId, { action: 'migrateRepositoryStructure' }, response => {
     migrateButton.prop('disabled', false);
@@ -233,62 +176,29 @@ function sendMigrateRepositoryStructureMessage(tabId, migrateButton, migrateStat
   });
 }
 
-$('#sync-previous-btn').click(() => {
-  const syncButton = $('#sync-previous-btn');
-  const syncStatus = $('#sync-previous-status');
-
-  syncButton.prop('disabled', true);
-  syncStatus.text(
-    t(
-      'openSignedInLeetCode',
-      undefined,
-      'Open a signed-in LeetCode tab. Sync will continue when it finishes loading.',
-    ),
-  );
-
-  chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
-    const activeTab = tabs?.[0];
-
-    if (!activeTab?.id || !isLeetCodeUrl(activeTab.url)) {
-      syncStatus.text(
-        t(
-          'openLeetCodeSignedIn',
-          undefined,
-          'Open https://leetcode.com/ or https://leetcode.cn/, sign in, then try again.',
-        ),
-      );
-      syncButton.prop('disabled', false);
-      return;
-    }
-
-    chrome.tabs.sendMessage(activeTab.id, { action: 'pingLeetHubNeoContentScript' }, response => {
-      if (!chrome.runtime.lastError && response?.ok) {
-        sendSyncPreviousMessage(activeTab.id, syncButton, syncStatus);
-        return;
-      }
-
-      syncStatus.text(
-        t('preparingLeetHubTab', undefined, 'Preparing LeetHub-Neo on this LeetCode tab...'),
-      );
-      chrome.scripting.executeScript(
-        {
-          target: { tabId: activeTab.id },
-          files: LEETHUB_CONTENT_SCRIPT_FILES,
-        },
-        () => {
-          if (chrome.runtime.lastError) {
-            syncStatus.text(
-              t('refreshLeetCodeTryAgain', undefined, 'Refresh the LeetCode page, then try again.'),
-            );
-            syncButton.prop('disabled', false);
-            return;
-          }
-
-          sendSyncPreviousMessage(activeTab.id, syncButton, syncStatus);
-        },
-      );
+$('#sync-previous-btn').click(async () => {
+  const button = $('#sync-previous-btn').prop('disabled', true);
+  const status = $('#sync-previous-status').text(t('syncingAccepted'));
+  try {
+    const response = await chrome.runtime.sendMessage({
+      action: 'runPreviousAcceptedSubmissionsSync',
     });
-  });
+    if (response?.synced) {
+      const counts = response.result.counts;
+      updateDisplayedStats(counts);
+      status.text(t('fullSyncComplete', [String(counts.solved)]));
+    } else {
+      status.text(
+        response?.reason === 'NO_LEETCODE_TAB'
+          ? t('syncPending')
+          : response?.error || t('syncFailed'),
+      );
+    }
+  } catch {
+    status.text(t('syncFailed'));
+  } finally {
+    button.prop('disabled', false);
+  }
 });
 
 $('#migrate-repository-structure-btn').click(() => {
@@ -368,55 +278,4 @@ $('.commit-variable').on('click', function () {
   });
 });
 
-chrome.storage.local.get('leethub_token', data => {
-  const token = data.leethub_token;
-  if (token === null || token === undefined) {
-    action = true;
-    $('#auth_mode').show();
-  } else {
-    // To validate user, load user object from GitHub.
-    const AUTHENTICATION_URL = 'https://api.github.com/user';
-
-    const xhr = new XMLHttpRequest();
-    xhr.addEventListener('readystatechange', function () {
-      if (xhr.readyState === 4) {
-        if (xhr.status === 200) {
-          /* Show MAIN FEATURES */
-          chrome.storage.local.get('mode_type', data2 => {
-            if (data2 && data2.mode_type === 'commit') {
-              $('#commit_mode').show();
-              /* Get problem stats and repo link */
-              chrome.storage.local.get(['stats', 'leethub_hook'], async data3 => {
-                const { stats } = data3;
-                updateDisplayedStats(stats);
-                const leethubHook = data3.leethub_hook;
-                if (leethubHook) {
-                  const basePath = await getRepositoryBasePath();
-                  const href = basePath
-                    ? `https://github.com/${leethubHook}/tree/HEAD/${encodeGitHubPath(basePath)}`
-                    : `https://github.com/${leethubHook}`;
-                  const label = basePath ? `${leethubHook}/${basePath}` : leethubHook;
-                  $('#repo_url').html(
-                    `<a target="blank" style="color: cadetblue !important; font-size:0.8em;" href="${href}">${label}</a>`,
-                  );
-                }
-              });
-            } else {
-              $('#hook_mode').show();
-            }
-          });
-        } else if (xhr.status === 401) {
-          // bad oAuth: reset token and redirect to authorization process again!
-          chrome.storage.local.set({ leethub_token: null }, () => {
-            console.log('BAD oAuth!!! Redirecting back to oAuth process');
-            action = true;
-            $('#auth_mode').show();
-          });
-        }
-      }
-    });
-    xhr.open('GET', AUTHENTICATION_URL, true);
-    xhr.setRequestHeader('Authorization', `token ${token}`);
-    xhr.send();
-  }
-});
+initializeRepositoryPanel(({ stats }) => updateDisplayedStats(stats));

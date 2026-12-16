@@ -1,107 +1,36 @@
-/*
-    (needs patch)
-    IMPLEMENTATION OF AUTHENTICATION ROUTE AFTER REDIRECT FROM GITHUB.
-*/
+import { finishAuthorization, startAuthorization } from './oauth2.js';
 
-const localAuth = {
-  /**
-   * Initialize
-   */
-  init() {
-    this.KEY = 'leethub_token';
-    this.ACCESS_TOKEN_URL = 'https://github.com/login/oauth/access_token';
-    this.AUTHORIZATION_URL = 'https://github.com/login/oauth/authorize';
-    this.CLIENT_ID = 'Ov23liLHsYAlqe7VvDH3';
-    this.CLIENT_SECRET = 'eb095036653a2981cbd882c699fc81dd393c511a';
-    this.REDIRECT_URL = 'https://github.com/';
-    this.SCOPES = ['repo'];
-  },
+const CLIENT_SECRET = 'eb095036653a2981cbd882c699fc81dd393c511a';
+const message = document.getElementById('auth-status');
+const retry = document.getElementById('auth-retry');
 
-  /**
-   * Parses Access Code
-   *
-   * @param url The url containing the access code.
-   */
-  parseAccessCode(url) {
-    if (url.match(/\?error=(.+)/)) {
-      chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-        var tab = tabs[0];
-        chrome.tabs.remove(tab.id, function () {});
-      });
-    } else {
-      // eslint-disable-next-line
-      this.requestToken(url.match(/\?code=([\w\/\-]+)/)[1]);
+async function authorize(isCallback) {
+  retry.hidden = true;
+  message.textContent = chrome.i18n.getMessage('authWorking');
+  try {
+    const { id } = await chrome.tabs.getCurrent();
+    if (!isCallback) {
+      location.replace(await startAuthorization(id));
+      return;
     }
-  },
-
-  /**
-   * Request Token
-   *
-   * @param code The access code returned by provider.
-   */
-  requestToken(code) {
-    const that = this;
-    const data = new FormData();
-    data.append('client_id', this.CLIENT_ID);
-    data.append('client_secret', this.CLIENT_SECRET);
-    data.append('code', code);
-
-    const xhr = new XMLHttpRequest();
-    xhr.addEventListener('readystatechange', function () {
-      if (xhr.readyState === 4) {
-        if (xhr.status === 200) {
-          that.finish(xhr.responseText.match(/access_token=([^&]*)/)[1]);
-        } else {
-          chrome.runtime.sendMessage({
-            closeWebPage: true,
-            isSuccess: false,
-          });
-        }
+    const error = await finishAuthorization(id, CLIENT_SECRET);
+    if (!error) {
+      const setup = chrome.runtime.getURL('src/html/welcome.html');
+      const [existing] = await chrome.tabs.query({ url: setup });
+      if (existing) {
+        await chrome.runtime.sendMessage({ action: 'openRepositorySetup' });
+        window.close();
+      } else {
+        location.replace(setup);
       }
-    });
-    xhr.open('POST', this.ACCESS_TOKEN_URL, true);
-    xhr.send(data);
-  },
-
-  /**
-   * Finish
-   *
-   * @param token The OAuth2 token given to the application from the provider.
-   */
-  finish(token) {
-    /* Get username */
-    // To validate user, load user object from GitHub.
-    const AUTHENTICATION_URL = 'https://api.github.com/user';
-
-    const xhr = new XMLHttpRequest();
-    xhr.addEventListener('readystatechange', function () {
-      if (xhr.readyState === 4) {
-        if (xhr.status === 200) {
-          const username = JSON.parse(xhr.responseText).login;
-          chrome.runtime.sendMessage({
-            closeWebPage: true,
-            isSuccess: true,
-            token,
-            username,
-            KEY: this.KEY,
-          });
-        }
-      }
-    });
-    xhr.open('GET', AUTHENTICATION_URL, true);
-    xhr.setRequestHeader('Authorization', `token ${token}`);
-    xhr.send();
-  },
-};
-
-localAuth.init(); // load params.
-const link = window.location.href;
-
-/* Check for open pipe */
-if (window.location.host === 'github.com') {
-  chrome.storage.local.get('pipe_leethub', data => {
-    if (data && data.pipe_leethub) {
-      localAuth.parseAccessCode(link);
+      return;
     }
-  });
+    message.textContent = chrome.i18n.getMessage(error);
+  } catch {
+    message.textContent = chrome.i18n.getMessage('authRequestFailed');
+  }
+  retry.hidden = false;
 }
+
+retry.addEventListener('click', () => authorize(false));
+authorize(location.hash === '#callback');
